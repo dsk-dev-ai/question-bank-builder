@@ -60,6 +60,7 @@ def run_pipeline(
     output_dir = Path(config.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     profile = load_profile(config.profile)
+    profile_name = str(getattr(profile, "NAME", config.profile))
     total_pages = page_count(pdf)
     selected_pages = config.pages(total_pages)
     if not selected_pages:
@@ -67,7 +68,13 @@ def run_pipeline(
 
     db_file = Path(db_path).expanduser().resolve() if db_path else output_dir / "project.sqlite"
     database = Database(db_file)
-    run_id = database.create_run(str(pdf), config.profile)
+    run_id = database.create_run(str(pdf), profile_name)
+    selected_topics = set(config.topics) if config.topics is not None else None
+    include_unmatched = config.include_unmatched
+    if include_unmatched is None:
+        include_unmatched = bool(getattr(profile, "INCLUDE_UNMATCHED", False))
+    fallback_topic = str(getattr(profile, "FALLBACK_TOPIC", "Unclassified"))
+    question_start_pattern = getattr(profile, "QUESTION_START_PATTERN", None)
 
     try:
         def ocr_progress(current: int, total: int, page_no: int, source: str) -> None:
@@ -92,7 +99,7 @@ def run_pipeline(
             cleaned_page = clean_page(page.text)
             database.add_page(run_id, page, cleaned_page)
 
-            for block in split_blocks(cleaned_page):
+            for block in split_blocks(cleaned_page, question_start_pattern):
                 parsed = parse_block(block)
                 if not parsed:
                     skipped_blocks += 1
@@ -111,6 +118,12 @@ def run_pipeline(
 
                 topic = profile.topic_for(question_text)
                 if not topic:
+                    if include_unmatched:
+                        topic = fallback_topic
+                    else:
+                        skipped_blocks += 1
+                        continue
+                if selected_topics is not None and topic not in selected_topics:
                     skipped_blocks += 1
                     continue
 
@@ -162,7 +175,7 @@ def run_pipeline(
         result = PipelineResult(
             run_id=run_id,
             source_file=str(pdf),
-            profile=config.profile,
+            profile=profile_name,
             total_pages=total_pages,
             ocr_pages=ocr_pages,
             question_count=question_count,

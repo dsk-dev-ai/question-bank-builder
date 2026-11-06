@@ -5,6 +5,11 @@ import re
 from ..cleaning import quality_ok
 
 NAME = "maths"
+LABEL = "Maths"
+DESCRIPTION = "Maths-only profile with strict false-positive filtering."
+INCLUDE_UNMATCHED = False
+FALLBACK_TOPIC = "Unclassified"
+QUESTION_START_PATTERN = None
 
 BLACKLIST = (
     "बिगर नफा",

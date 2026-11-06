@@ -1,0 +1,31 @@
+name: general
+label: General / Any Subject
+description: Catch-all profile. Keeps unmatched questions and groups them into broad subjects.
+include_unmatched: true
+fallback_topic: Other / Unclassified
+requires_digit: false
+min_question_length: 12
+max_question_length: 1000
+max_pipes: 2
+
+blacklist:
+  - "Question ID"
+  - "Question Type"
+  - "Chosen Option"
+  - "Status :"
+  - "Copyright"
+  - "Report each question"
+
+topics:
+  - name: Quantitative Aptitude
+    pattern: '(?:टक्केवारी|नफा|तोटा|सरासरी|गुणोत्तर|व्याज|वेग|अंतर|क्षेत्रफळ|परिमिती|घनफळ|संभाव्यता|मालिका|संख्या पद्धती|\b(?:percentage|profit|loss|interest|average|ratio|proportion|speed|distance|work|time|area|perimeter|volume|probability|permutation|combination|number system|simplification)\b)'
+  - name: Reasoning
+    pattern: '(?:तर्क|कोड|रक्तसंबंध|दिशा|क्रम|विसंगत|अक्षरमालिका|\b(?:reasoning|analogy|coding|decoding|blood relation|direction|syllogism|puzzle|odd man out|series|sequence)\b)'
+  - name: Marathi Language
+    pattern: '(?:व्याकरण|समानार्थी|विरुद्धार्थी|म्हणी|वाक्प्रचार|संधी|समास|विभक्ती|क्रियापद|विशेषण|क्रियाविशेषण|उपसर्ग|प्रत्यय|वचन|लिंग|शब्दसिद्धी)'
+  - name: English Language
+    pattern: '(?:\b(?:english|grammar|synonym|antonym|sentence|tense|preposition|article|comprehension|cloze test|spot the error|jumbled)\b)'
+  - name: General Knowledge
+    pattern: '(?:इतिहास|भूगोल|राज्यशास्त्र|अर्थशास्त्र|विज्ञान|चालू घडामोडी|पुरस्कार|चरित्र|क्रीडा|\b(?:history|geography|polity|economics|science|current affairs|award|sports)\b)'
+  - name: Computer Knowledge
+    pattern: '(?:संगणक|इंटरनेट|सॉफ्टवेअर|हार्डवेअर|\b(?:computer|internet|software|hardware|ms word|excel|powerpoint|database)\b)'

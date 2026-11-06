@@ -6,16 +6,19 @@ from pathlib import Path
 
 def main(pdf: str | Path | None = None) -> int:
     try:
-        from PySide6.QtCore import QThread, QUrl, Signal
+        from PySide6.QtCore import Qt, QThread, QUrl, Signal
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtWidgets import (
             QApplication,
+            QCheckBox,
             QComboBox,
             QFileDialog,
             QFormLayout,
             QHBoxLayout,
             QLabel,
             QLineEdit,
+            QListWidget,
+            QListWidgetItem,
             QMainWindow,
             QMessageBox,
             QPlainTextEdit,
@@ -32,6 +35,7 @@ def main(pdf: str | Path | None = None) -> int:
         )
         return 1
 
+    from ..classification import discover_profiles
     from ..config import OCRConfig, PipelineConfig
     from ..pipeline import run_pipeline
 
@@ -65,7 +69,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.worker: PipelineWorker | None = None
             self.last_output: Path | None = None
             self.setWindowTitle("Question Bank Builder")
-            self.resize(820, 620)
+            self.resize(860, 720)
             self.setAcceptDrops(True)
 
             central = QWidget()
@@ -99,10 +103,24 @@ def main(pdf: str | Path | None = None) -> int:
             output_row.addWidget(browse_output)
             form.addRow("Output folder", output_row)
 
+            self.profiles = {info.name: info for info in discover_profiles()}
             self.profile_combo = QComboBox()
-            self.profile_combo.addItem("Maths", "maths")
-            self.profile_combo.setEnabled(False)
-            form.addRow("Profile", self.profile_combo)
+            for info in self.profiles.values():
+                self.profile_combo.addItem(info.label, info.name)
+            self.profile_combo.currentIndexChanged.connect(self.on_profile_changed)
+            form.addRow("Subject", self.profile_combo)
+
+            self.all_topics_check = QCheckBox("All topics")
+            self.all_topics_check.setChecked(True)
+            self.all_topics_check.toggled.connect(self.on_all_topics_toggled)
+            self.topics_list = QListWidget()
+            self.topics_list.setMaximumHeight(115)
+            topics_box = QWidget()
+            topics_layout = QVBoxLayout(topics_box)
+            topics_layout.setContentsMargins(0, 0, 0, 0)
+            topics_layout.addWidget(self.all_topics_check)
+            topics_layout.addWidget(self.topics_list)
+            form.addRow("Topics", topics_box)
 
             self.ocr_combo = QComboBox()
             self.ocr_combo.addItem("Automatic (recommended)", "auto")
@@ -139,8 +157,25 @@ def main(pdf: str | Path | None = None) -> int:
             layout.addWidget(self.log, 1)
 
             self.setCentralWidget(central)
+            self.on_profile_changed()
             if initial_pdf:
                 self.set_pdf(Path(initial_pdf))
+
+        def on_profile_changed(self) -> None:
+            info = self.profiles.get(self.profile_combo.currentData())
+            self.topics_list.clear()
+            if not info:
+                return
+            for topic in info.topics:
+                item = QListWidgetItem(topic)
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked)
+                self.topics_list.addItem(item)
+            self.all_topics_check.setChecked(True)
+            self.profile_combo.setToolTip(info.description)
+
+        def on_all_topics_toggled(self, checked: bool) -> None:
+            self.topics_list.setEnabled(not checked)
 
         def choose_pdf(self) -> None:
             name, _ = QFileDialog.getOpenFileName(self, "Choose PDF", "", "PDF files (*.pdf)")
@@ -165,11 +200,26 @@ def main(pdf: str | Path | None = None) -> int:
                 QMessageBox.warning(self, "PDF required", "Choose a valid PDF file first.")
                 return
             output = Path(self.output_edit.text().strip() or source.parent / f"{source.stem}_output")
+            topics = None
+            if not self.all_topics_check.isChecked():
+                topics = [
+                    self.topics_list.item(index).text()
+                    for index in range(self.topics_list.count())
+                    if self.topics_list.item(index).checkState() == Qt.Checked
+                ]
+                if not topics:
+                    QMessageBox.warning(
+                        self,
+                        "Select topics",
+                        "Select at least one topic, or tick “All topics”.",
+                    )
+                    return
             config = PipelineConfig(
                 profile=self.profile_combo.currentData(),
                 output_dir=output,
                 ocr=OCRConfig(mode=self.ocr_combo.currentData()),
                 page_range=self.pages_edit.text().strip() or None,
+                topics=topics,
             )
             self.log.clear()
             self.progress.setValue(0)

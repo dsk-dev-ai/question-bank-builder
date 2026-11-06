@@ -5,6 +5,8 @@ max_question_length: 700
 max_pipes: 1
 deduplicate: true
 page_range: null
+topics: null
+include_unmatched: false
 confidence_review_threshold: 0.70
 
 ocr:

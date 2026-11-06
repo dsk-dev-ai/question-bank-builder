@@ -46,14 +46,15 @@ def _strip_option_marker(text: str) -> str:
     return re.sub(r"^\s*(?:[1-4]|[A-Da-d])\s*[\.\)\|:]\s*", "", text).strip()
 
 
-def split_blocks(page_text: str) -> list[str]:
-    parts = re.split(r"(?m)(?=^(?:Q\.|Question\b))", page_text)
+def split_blocks(page_text: str, start_pattern: str | None = None) -> list[str]:
+    pattern = start_pattern or r"(?m)(?=^(?:Q\.|Question\b|प्रश्न\b))"
+    parts = re.split(pattern, page_text)
     blocks: list[str] = []
     for part in parts:
         block = part.strip()
-        if not block.startswith(("Q.", "Question")):
+        if not re.match(r"^(?:Q\.|Question\b|प्रश्न\b)", block):
             continue
-        if block.startswith(("Question Type", "Question ID")):
+        if block.startswith(("Question Type", "Question ID", "प्रश्न प्रकार", "प्रश्न आयडी")):
             continue
         blocks.append(block)
     return blocks
@@ -64,7 +65,12 @@ def parse_block(block: str) -> ParsedQuestion | None:
     if not lines:
         return None
 
-    first = re.sub(r"^\s*(?:Q\.\s*|Question\s*[:\|]?\s*)", "", lines[0], flags=re.I)
+    first = re.sub(
+        r"^\s*(?:Q\.\s*|Question\s*[:\|]?\s*|प्रश्न\s*(?:क्र\.?)?\s*\d*\s*[\.\):\|]?\s*)",
+        "",
+        lines[0],
+        flags=re.I,
+    )
     first = re.sub(r"^\d+\.?\s*", "", first)
     lines[0] = first
 

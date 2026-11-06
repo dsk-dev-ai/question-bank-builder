@@ -13,10 +13,12 @@ present but has not yet been packaged for Windows or Linux.
 - Automatic OCR fallback with Tesseract (`mar+eng`).
 - Question and option parsing for common exam-PDF layouts.
 - Marathi/English OCR cleanup and false-positive filters.
-- Configurable topic classification. The first profile is `maths`.
+- Subject profiles: built-in `maths`, plus `general` for any subject.
+- Custom YAML subject profiles with topic rules, exclusions, and fallback topics.
+- Subject and topic selection in the desktop UI and CLI.
 - SQLite project database with per-page provenance.
 - Topic-wise TXT, JSONL, CSV, and HTML exports.
-- CLI extraction, re-export, and run summary.
+- CLI extraction, profile discovery, re-export, and run summary.
 - Initial PySide6 desktop window.
 
 ## What is next
@@ -24,7 +26,7 @@ present but has not yet been packaged for Windows or Linux.
 - Review/edit screen with low-confidence filtering.
 - Portable Windows and Linux packages with bundled OCR/PDF tools.
 - Saved settings, recent projects, and resume/checkpoint support.
-- More profiles (grammar, reasoning, general knowledge) and custom rules.
+- More ready-made profiles (grammar, reasoning, general knowledge).
 - Optional pypdfium2 backend to reduce external system dependencies.
 - Static download site and GitHub Releases automation.
 
@@ -67,6 +69,19 @@ qbank extract 1.pdf -o output
 # Limit pages and use OCR only when text is too small
 qbank extract 1.pdf -o output --page-range 1-20 --ocr-mode auto
 
+# Any subject: keep unmatched questions under "Other / Unclassified"
+qbank extract 1.pdf --subject general -o output
+
+# Keep only selected topics
+qbank extract 1.pdf --subject general \
+  --topics "Quantitative Aptitude,Reasoning" -o output
+
+# Use a custom profile file
+qbank extract 1.pdf --subject ./profiles/my-subject.yaml -o output
+
+# List available subjects and their topics
+qbank profiles
+
 # Re-export an existing database
 qbank export --db output/project.sqlite -o output/export
 
@@ -81,6 +96,43 @@ Outputs:
 - `questions.csv`
 - `questions.html`
 - `project.sqlite`
+
+## Subjects and custom profiles
+
+The desktop app shows a **Subject** selector and a topic checklist. `general`
+is a catch-all profile that keeps unmatched questions, while `maths` is strict
+and drops questions that do not look mathematical.
+
+To add another subject, create a YAML file in one of these locations:
+
+- `./configs/profiles/`
+- `./profiles/`
+- `~/.config/qbank/profiles/`
+- any directory in `QBANK_PROFILE_DIR`
+
+Example:
+
+```yaml
+name: reasoning
+label: Reasoning
+description: Reasoning questions with Marathi and English keywords.
+include_unmatched: false
+fallback_topic: Unclassified
+
+topics:
+  - name: Coding-Decoding
+    pattern: '(?:कोड|संकेत|\b(?:coding|decoding)\b)'
+  - name: Blood Relations
+    pattern: '(?:रक्तसंबंध|\bblood relation\b)'
+  - name: Series
+    pattern: '(?:मालिका|क्रम|\b(?:series|sequence)\b)'
+    requires_digit: true
+```
+
+Rules support `pattern`, optional `exclude`, and `requires_digit`. The profile
+supports a global `blacklist`, `very_specific` exceptions, `fallback_topic`,
+and `include_unmatched`. A profile can also override `question_start_pattern`
+when a PDF uses a non-standard question marker.
 
 ## Desktop
 
@@ -103,8 +155,9 @@ src/qbank/
   pdf.py             PDF text extraction, rendering, OCR fallback
   cleaning.py        OCR cleanup and quality checks
   parsing.py         question/option/answer parsing
-  classification.py  profile loading
-  profiles/maths.py  maths topic rules and filters
+  classification.py  profile discovery, YAML profiles, topic matching
+  profiles/maths.py  built-in maths rules and filters
+  profiles/data/     built-in YAML profiles (general catch-all)
   storage.py         SQLite persistence and provenance
   pipeline.py        extraction pipeline
   export.py          TXT/JSONL/CSV/HTML exports

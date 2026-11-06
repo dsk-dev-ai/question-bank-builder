@@ -4,10 +4,11 @@ import argparse
 import json
 import logging
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
-from .classification import load_profile
+from .classification import discover_profiles, load_profile
 from .config import PipelineConfig
 from .export import export_all
 from .pipeline import run_pipeline
@@ -28,7 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("pdf", type=Path)
     extract.add_argument("-o", "--out", type=Path, help="Output directory.")
     extract.add_argument("--config", type=Path, help="Optional YAML config file.")
-    extract.add_argument("--profile", help="Classification profile (default: maths).")
+    extract.add_argument(
+        "--profile",
+        "--subject",
+        dest="profile",
+        help="Subject/profile name or YAML path (default: maths).",
+    )
     extract.add_argument("--db", type=Path, help="SQLite database path.")
     extract.add_argument("--ocr-mode", choices=["auto", "always", "never"])
     extract.add_argument("--dpi", type=int)
@@ -37,8 +43,27 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--min-chars", type=int)
     extract.add_argument("--min-question-length", type=int)
     extract.add_argument("--page-range", help="Pages to process, e.g. 1-20,25,30-35.")
+    extract.add_argument("--topics", help="Comma-separated topic names to keep.")
+    unmatched = extract.add_mutually_exclusive_group()
+    unmatched.add_argument(
+        "--include-unmatched",
+        dest="include_unmatched",
+        action="store_true",
+        default=None,
+        help="Keep questions that match no topic under the fallback topic.",
+    )
+    unmatched.add_argument(
+        "--skip-unmatched",
+        dest="include_unmatched",
+        action="store_false",
+        help="Drop questions that match no topic.",
+    )
     extract.add_argument("--no-dedupe", action="store_true", help="Keep duplicate questions.")
     extract.add_argument("--json", action="store_true", help="Print result as JSON.")
+
+    profiles = sub.add_parser("profiles", help="List available subjects and topics.")
+    profiles.add_argument("name", nargs="?", help="Show one profile by name.")
+    profiles.add_argument("--json", action="store_true")
 
     export = sub.add_parser("export", help="Re-export an existing database.")
     export.add_argument("--db", type=Path, required=True)
@@ -85,6 +110,10 @@ def _config_from_args(args: argparse.Namespace) -> PipelineConfig:
         config.min_question_length = args.min_question_length
     if args.page_range:
         config.page_range = args.page_range
+    if args.topics:
+        config.topics = [item.strip() for item in args.topics.split(",") if item.strip()]
+    if args.include_unmatched is not None:
+        config.include_unmatched = args.include_unmatched
     if args.no_dedupe:
         config.deduplicate = False
     return config
@@ -97,6 +126,7 @@ def command_extract(args: argparse.Namespace) -> int:
         print(json.dumps(result.__dict__, ensure_ascii=False, indent=2))
         return 0
 
+    print(f"Subject: {result.profile}")
     print(f"Pages: {result.total_pages} (OCR pages: {result.ocr_pages})")
     print(f"Questions: {result.question_count} (duplicates skipped: {result.duplicate_count})")
     print(f"Skipped blocks: {result.skipped_blocks}")
@@ -107,6 +137,42 @@ def command_extract(args: argparse.Namespace) -> int:
     for kind, path in result.outputs.items():
         print(f"  {kind}: {path}")
     print(f"Database: {result.db_path}")
+    return 0
+
+
+def command_profiles(args: argparse.Namespace) -> int:
+    profiles = discover_profiles()
+    if args.name:
+        matches = [info for info in profiles if info.name == args.name]
+        if not matches:
+            profile = load_profile(args.name)
+            info = getattr(profile, "to_info", lambda: None)()
+            if info is None:
+                from .classification import ProfileInfo
+
+                info = ProfileInfo(
+                    name=profile.NAME,
+                    label=getattr(profile, "LABEL", profile.NAME),
+                    description=getattr(profile, "DESCRIPTION", ""),
+                    topics=tuple(getattr(profile, "TOPIC_ORDER", [])),
+                    include_unmatched=bool(getattr(profile, "INCLUDE_UNMATCHED", False)),
+                    source="file",
+                )
+            profiles = [info]
+        else:
+            profiles = matches
+
+    if args.json:
+        print(json.dumps([asdict(info) for info in profiles], ensure_ascii=False, indent=2))
+        return 0
+
+    for info in profiles:
+        print(f"{info.name}: {info.label}")
+        if info.description:
+            print(f"  {info.description}")
+        print(f"  unmatched: {'kept' if info.include_unmatched else 'dropped'}  source: {info.source}")
+        for topic in info.topics:
+            print(f"  - {topic}")
     return 0
 
 
@@ -164,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "extract":
             return command_extract(args)
+        if args.command == "profiles":
+            return command_profiles(args)
         if args.command == "export":
             return command_export(args)
         if args.command == "summary":

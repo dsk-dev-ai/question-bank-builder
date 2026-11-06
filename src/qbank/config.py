@@ -28,6 +28,8 @@ class PipelineConfig:
     max_pipes: int = 1
     deduplicate: bool = True
     page_range: str | None = None
+    topics: list[str] | None = None
+    include_unmatched: bool | None = None
     confidence_review_threshold: float = 0.70
 
     @classmethod
@@ -35,7 +37,10 @@ class PipelineConfig:
         data: dict[str, Any] = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
         ocr_data = data.pop("ocr", {}) or {}
         output_dir = Path(data.pop("output_dir", "output"))
-        return cls(output_dir=output_dir, ocr=OCRConfig(**ocr_data), **data)
+        topics = data.pop("topics", None)
+        if isinstance(topics, str):
+            topics = [item.strip() for item in topics.split(",") if item.strip()]
+        return cls(output_dir=output_dir, ocr=OCRConfig(**ocr_data), topics=topics, **data)
 
     def pages(self, total: int) -> list[int]:
         return parse_page_range(self.page_range, total)
