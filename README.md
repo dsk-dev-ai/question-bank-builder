@@ -16,14 +16,14 @@ present but has not yet been packaged for Windows or Linux.
 - Subject profiles: built-in `maths`, plus `general` for any subject.
 - Custom YAML subject profiles with topic rules, exclusions, and fallback topics.
 - Subject and topic selection in the desktop UI and CLI.
-- SQLite project database with per-page provenance.
+- Review/edit screen with search, topic filters, low-confidence and unreviewed filters.
+- SQLite project database with per-page provenance and review status.
 - Topic-wise TXT, JSONL, CSV, and HTML exports.
 - CLI extraction, profile discovery, re-export, and run summary.
-- Initial PySide6 desktop window.
+- PySide6 desktop window with extraction and review.
 
 ## What is next
 
-- Review/edit screen with low-confidence filtering.
 - Portable Windows and Linux packages with bundled OCR/PDF tools.
 - Saved settings, recent projects, and resume/checkpoint support.
 - More ready-made profiles (grammar, reasoning, general knowledge).
@@ -141,6 +141,16 @@ qbank gui
 # or
 qbank-desktop
 ```
+
+Choose a PDF, subject, topics, OCR mode, and page range, then start extraction.
+After extraction, open **Review questions** to:
+
+- Filter by topic, confidence, review status, or text search.
+- Correct the topic, question, options, or answer.
+- Mark questions reviewed and save changes.
+- Re-export TXT, JSONL, CSV, and HTML immediately after saving.
+
+Review status is stored in `project.sqlite` and included in JSONL/CSV exports.
 
 ## Tests
 

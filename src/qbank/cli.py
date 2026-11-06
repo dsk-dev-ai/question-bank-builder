@@ -204,7 +204,8 @@ def command_summary(args: argparse.Namespace) -> int:
             print("No run found in the database.", file=sys.stderr)
             return 1
         topics = database.topic_counts(int(run["id"]))
-    payload = {"run": run, "topics": topics}
+        review = database.review_counts(int(run["id"]))
+    payload = {"run": run, "topics": topics, "review": review}
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
@@ -212,6 +213,7 @@ def command_summary(args: argparse.Namespace) -> int:
         print(f"Profile: {run['profile']}")
         print(f"Questions: {run['question_count']}  Pages: {run['total_pages']}  OCR: {run['ocr_pages']}")
         print(f"Started: {run['started_at']}  Finished: {run['finished_at']}")
+        print(f"Reviewed: {review['reviewed']} / {review['total']}  Pending: {review['pending']}")
         for topic, count in topics.items():
             print(f"  {topic}: {count}")
     return 0

@@ -74,6 +74,8 @@ def export_jsonl(database: Database, run_id: int, path: Path) -> int:
                 "answer": item["answer"],
                 "answer_text": format_answer(item["answer"], item["options"]),
                 "confidence": item["confidence"],
+                "reviewed": bool(item.get("reviewed")),
+                "reviewed_at": item.get("reviewed_at"),
             }
             handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
             count += 1
@@ -81,7 +83,18 @@ def export_jsonl(database: Database, run_id: int, path: Path) -> int:
 
 
 def export_csv(database: Database, run_id: int, path: Path) -> int:
-    fields = ["page_no", "topic", "question", "option_1", "option_2", "option_3", "option_4", "answer", "confidence"]
+    fields = [
+        "page_no",
+        "topic",
+        "question",
+        "option_1",
+        "option_2",
+        "option_3",
+        "option_4",
+        "answer",
+        "confidence",
+        "reviewed",
+    ]
     count = 0
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
@@ -99,6 +112,7 @@ def export_csv(database: Database, run_id: int, path: Path) -> int:
                     "option_4": options[3],
                     "answer": format_answer(item["answer"], item["options"]),
                     "confidence": f"{item['confidence']:.2f}",
+                    "reviewed": "yes" if item.get("reviewed") else "no",
                 }
             )
             count += 1

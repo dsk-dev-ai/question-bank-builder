@@ -59,6 +59,8 @@ class Database:
                 confidence REAL NOT NULL DEFAULT 0,
                 raw_block TEXT NOT NULL DEFAULT '',
                 dedupe_key TEXT NOT NULL,
+                reviewed INTEGER NOT NULL DEFAULT 0,
+                reviewed_at TEXT,
                 UNIQUE (run_id, dedupe_key),
                 FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
             );
@@ -67,7 +69,24 @@ class Database:
                 ON questions (run_id, topic, id);
             """
         )
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        columns = {
+            row["name"]
+            for row in self.conn.execute("PRAGMA table_info(questions)").fetchall()
+        }
+        if "reviewed" not in columns:
+            self.conn.execute(
+                "ALTER TABLE questions ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0"
+            )
+        if "reviewed_at" not in columns:
+            self.conn.execute("ALTER TABLE questions ADD COLUMN reviewed_at TEXT")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_questions_run_reviewed "
+            "ON questions (run_id, reviewed, id)"
+        )
 
     def create_run(self, source_file: str, profile: str) -> int:
         cursor = self.conn.execute(
@@ -184,16 +203,56 @@ class Database:
         question: str,
         options: Iterable[str],
         answer: str,
+        reviewed: bool | None = None,
     ) -> None:
-        self.conn.execute(
-            """
-            UPDATE questions
-               SET topic = ?, question = ?, options_json = ?, answer = ?
-             WHERE id = ?
-            """,
-            (topic, question, json.dumps(list(options), ensure_ascii=False), answer, question_id),
-        )
+        if reviewed is None:
+            self.conn.execute(
+                """
+                UPDATE questions
+                   SET topic = ?, question = ?, options_json = ?, answer = ?
+                 WHERE id = ?
+                """,
+                (
+                    topic,
+                    question,
+                    json.dumps(list(options), ensure_ascii=False),
+                    answer,
+                    question_id,
+                ),
+            )
+        else:
+            self.conn.execute(
+                """
+                UPDATE questions
+                   SET topic = ?, question = ?, options_json = ?, answer = ?,
+                       reviewed = ?, reviewed_at = ?
+                 WHERE id = ?
+                """,
+                (
+                    topic,
+                    question,
+                    json.dumps(list(options), ensure_ascii=False),
+                    answer,
+                    1 if reviewed else 0,
+                    utc_now() if reviewed else None,
+                    question_id,
+                ),
+            )
         self.conn.commit()
+
+    def review_counts(self, run_id: int) -> dict[str, int]:
+        row = self.conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(reviewed), 0) AS reviewed
+              FROM questions
+             WHERE run_id = ?
+            """,
+            (run_id,),
+        ).fetchone()
+        total = int(row["total"])
+        reviewed = int(row["reviewed"])
+        return {"total": total, "reviewed": reviewed, "pending": total - reviewed}
 
     def close(self) -> None:
         self.conn.close()

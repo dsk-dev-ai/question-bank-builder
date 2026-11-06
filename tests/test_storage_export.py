@@ -1,4 +1,5 @@
 import json
+import sqlite3
 
 from qbank.export import export_all, format_answer
 from qbank.models import Question
@@ -58,3 +59,68 @@ def test_format_answer_maps_numeric_choice():
     assert format_answer("2", ["a", "b", "c", "d"]) == "(B) b"
     assert format_answer("B", ["a", "b", "c", "d"]) == "B"
     assert format_answer("", ["a"]) == ""
+
+
+
+def test_question_review_updates_and_exports(tmp_path):
+    db_path = tmp_path / "project.sqlite"
+    output = tmp_path / "out"
+    with Database(db_path) as database:
+        run_id = database.create_run("sample.pdf", "maths")
+        assert database.add_question(run_id, make_question("ट्रेनचा वेग किती?", "a"))
+        item = next(database.iter_questions(run_id))
+        assert item["reviewed"] == 0
+        assert database.review_counts(run_id) == {"total": 1, "reviewed": 0, "pending": 1}
+
+        database.update_question(
+            item["id"],
+            topic="वेग",
+            question="ट्रेनचा वेग किती आहे?",
+            options=["100", "120", "140", "160"],
+            answer="3",
+            reviewed=True,
+        )
+        updated = next(database.iter_questions(run_id))
+        assert updated["topic"] == "वेग"
+        assert updated["question"] == "ट्रेनचा वेग किती आहे?"
+        assert updated["reviewed"] == 1
+        assert updated["reviewed_at"]
+        assert database.review_counts(run_id) == {"total": 1, "reviewed": 1, "pending": 0}
+
+        export_all(database, run_id, output, ["वेग"])
+
+    row = json.loads((output / "questions.jsonl").read_text(encoding="utf-8"))
+    assert row["reviewed"] is True
+    assert row["reviewed_at"]
+    csv_text = (output / "questions.csv").read_text(encoding="utf-8-sig")
+    assert "yes" in csv_text
+
+
+def test_database_migrates_existing_questions_table(tmp_path):
+    db_path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE questions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL,
+            page_no INTEGER NOT NULL,
+            topic TEXT NOT NULL,
+            question TEXT NOT NULL,
+            options_json TEXT NOT NULL,
+            answer TEXT NOT NULL DEFAULT '',
+            confidence REAL NOT NULL DEFAULT 0,
+            raw_block TEXT NOT NULL DEFAULT '',
+            dedupe_key TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    with Database(db_path) as database:
+        columns = {
+            row["name"]
+            for row in database.conn.execute("PRAGMA table_info(questions)").fetchall()
+        }
+    assert {"reviewed", "reviewed_at"} <= columns

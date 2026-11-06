@@ -12,6 +12,7 @@ def main(pdf: str | Path | None = None) -> int:
             QApplication,
             QCheckBox,
             QComboBox,
+            QDialog,
             QFileDialog,
             QFormLayout,
             QHBoxLayout,
@@ -24,6 +25,7 @@ def main(pdf: str | Path | None = None) -> int:
             QPlainTextEdit,
             QProgressBar,
             QPushButton,
+            QSplitter,
             QVBoxLayout,
             QWidget,
         )
@@ -35,9 +37,11 @@ def main(pdf: str | Path | None = None) -> int:
         )
         return 1
 
-    from ..classification import discover_profiles
+    from ..classification import discover_profiles, load_profile
     from ..config import OCRConfig, PipelineConfig
+    from ..export import export_all
     from ..pipeline import run_pipeline
+    from ..storage import Database
 
     class PipelineWorker(QThread):
         progress = Signal(str, int, int, str)
@@ -63,11 +67,358 @@ def main(pdf: str | Path | None = None) -> int:
             else:
                 self.completed.emit(result)
 
+    class ReviewWindow(QDialog):
+        def __init__(self, db_path: Path, run_id: int, parent: QWidget | None = None) -> None:
+            super().__init__(parent)
+            self.setWindowTitle("Review questions")
+            self.resize(1040, 760)
+            self.database = Database(db_path)
+            self.db_path = Path(db_path)
+            self.run_id = run_id
+            self.run = self.database.get_run(run_id)
+            if not self.run:
+                self.database.close()
+                raise ValueError(f"Run {run_id} was not found in {db_path}.")
+            self.source_stem = Path(str(self.run["source_file"])).stem
+            self.topic_order: list[str] = []
+            try:
+                profile = load_profile(str(self.run["profile"]))
+                self.topic_order = list(getattr(profile, "TOPIC_ORDER", []))
+            except Exception:
+                pass
+            self.items_by_id: dict[int, dict[str, object]] = {}
+            self.current_id: int | None = None
+            self.loading = False
+            self.dirty = False
+            self._build()
+            self._populate_topics()
+            self.reload_items()
+
+        def _build(self) -> None:
+            layout = QVBoxLayout(self)
+
+            filters = QHBoxLayout()
+            self.search_edit = QLineEdit()
+            self.search_edit.setPlaceholderText("Search questions or options…")
+            filters.addWidget(self.search_edit, 1)
+            self.topic_filter = QComboBox()
+            self.topic_filter.addItem("All topics", None)
+            filters.addWidget(self.topic_filter)
+            self.low_confidence_check = QCheckBox("Low confidence (<70%)")
+            filters.addWidget(self.low_confidence_check)
+            self.unreviewed_check = QCheckBox("Unreviewed only")
+            filters.addWidget(self.unreviewed_check)
+            self.count_label = QLabel()
+            filters.addWidget(self.count_label)
+            layout.addLayout(filters)
+
+            splitter = QSplitter(Qt.Horizontal)
+            self.question_list = QListWidget()
+            self.question_list.setMinimumWidth(360)
+            splitter.addWidget(self.question_list)
+
+            self.editor_panel = QWidget()
+            editor_layout = QVBoxLayout(self.editor_panel)
+            editor_layout.setContentsMargins(0, 0, 0, 0)
+            self.meta_label = QLabel("Select a question.")
+            self.meta_label.setWordWrap(True)
+            editor_layout.addWidget(self.meta_label)
+
+            form = QFormLayout()
+            self.topic_edit = QComboBox()
+            self.topic_edit.setEditable(True)
+            form.addRow("Topic", self.topic_edit)
+            self.question_edit = QPlainTextEdit()
+            self.question_edit.setMinimumHeight(110)
+            form.addRow("Question", self.question_edit)
+            self.option_edits = [QLineEdit() for _ in range(4)]
+            for index, edit in enumerate(self.option_edits, start=1):
+                form.addRow(f"Option {index}", edit)
+            self.answer_edit = QLineEdit()
+            form.addRow("Answer", self.answer_edit)
+            editor_layout.addLayout(form)
+
+            self.reviewed_check = QCheckBox("Reviewed")
+            editor_layout.addWidget(self.reviewed_check)
+            editor_layout.addStretch(1)
+
+            actions = QHBoxLayout()
+            self.previous_button = QPushButton("Previous")
+            self.next_button = QPushButton("Next")
+            self.mark_button = QPushButton("Mark reviewed")
+            self.save_button = QPushButton("Save and re-export")
+            close_button = QPushButton("Close")
+            actions.addWidget(self.previous_button)
+            actions.addWidget(self.next_button)
+            actions.addStretch(1)
+            actions.addWidget(self.mark_button)
+            actions.addWidget(self.save_button)
+            actions.addWidget(close_button)
+            editor_layout.addLayout(actions)
+
+            self.status = QLabel("Ready.")
+            editor_layout.addWidget(self.status)
+            splitter.addWidget(self.editor_panel)
+            splitter.setStretchFactor(0, 0)
+            splitter.setStretchFactor(1, 1)
+            splitter.setSizes([380, 660])
+            layout.addWidget(splitter, 1)
+
+            self.question_list.currentItemChanged.connect(self._on_selection_changed)
+            self.search_edit.textChanged.connect(self.reload_items)
+            self.topic_filter.currentIndexChanged.connect(self.reload_items)
+            self.low_confidence_check.toggled.connect(self.reload_items)
+            self.unreviewed_check.toggled.connect(self.reload_items)
+            self.previous_button.clicked.connect(lambda: self._select_offset(-1))
+            self.next_button.clicked.connect(lambda: self._select_offset(1))
+            self.mark_button.clicked.connect(self.mark_reviewed)
+            self.save_button.clicked.connect(self.save_and_export)
+            close_button.clicked.connect(self.close)
+            self.question_edit.textChanged.connect(self._mark_dirty)
+            self.answer_edit.textChanged.connect(self._mark_dirty)
+            self.topic_edit.editTextChanged.connect(self._mark_dirty)
+            self.reviewed_check.toggled.connect(self._mark_dirty)
+            for edit in self.option_edits:
+                edit.textChanged.connect(self._mark_dirty)
+
+        def _populate_topics(self) -> None:
+            topics = list(self.topic_order)
+            for item in self.database.iter_questions(self.run_id):
+                topic = str(item["topic"])
+                if topic not in topics:
+                    topics.append(topic)
+            for topic in topics:
+                self.topic_filter.addItem(topic, topic)
+                self.topic_edit.addItem(topic)
+
+        def _item_text(self, item: dict[str, object]) -> str:
+            flag = "x" if item.get("reviewed") else " "
+            question = str(item["question"]).replace("\n", " ")
+            if len(question) > 115:
+                question = question[:112] + "..."
+            return (
+                f"[{flag}] page {item['page_no']} | {item['topic']} | "
+                f"{float(item['confidence']):.0%}\n{question}"
+            )
+
+        def _mark_dirty(self, *_: object) -> None:
+            if not self.loading and self.current_id is not None:
+                self.dirty = True
+                self.status.setText("Unsaved changes.")
+
+        def _select_id(self, question_id: int) -> bool:
+            for index in range(self.question_list.count()):
+                item = self.question_list.item(index)
+                if item.data(Qt.UserRole) == question_id:
+                    self.question_list.setCurrentRow(index)
+                    return True
+            return False
+
+        def _select_offset(self, offset: int) -> None:
+            row = self.question_list.currentRow()
+            if row < 0:
+                row = 0
+            target = row + offset
+            if 0 <= target < self.question_list.count():
+                self.question_list.setCurrentRow(target)
+
+        def reload_items(self, *_: object) -> None:
+            if self.dirty and self.current_id is not None:
+                if not self.save_current(show_message=False, reexport=False):
+                    return
+            selected = self.current_id
+            query = self.search_edit.text().strip().lower()
+            topic = self.topic_filter.currentData()
+            low_confidence = self.low_confidence_check.isChecked()
+            unreviewed_only = self.unreviewed_check.isChecked()
+
+            rows = list(self.database.iter_questions(self.run_id))
+            rows.sort(key=lambda item: (int(item["page_no"]), int(item["id"])))
+            self.items_by_id = {int(item["id"]): item for item in rows}
+
+            self.loading = True
+            self.question_list.clear()
+            for item in rows:
+                if topic is not None and item["topic"] != topic:
+                    continue
+                if low_confidence and float(item["confidence"]) >= 0.70:
+                    continue
+                if unreviewed_only and item.get("reviewed"):
+                    continue
+                haystack = " ".join(
+                    [str(item["question"]), str(item["topic"]), *map(str, item["options"])]
+                ).lower()
+                if query and query not in haystack:
+                    continue
+                list_item = QListWidgetItem(self._item_text(item))
+                list_item.setData(Qt.UserRole, int(item["id"]))
+                self.question_list.addItem(list_item)
+            self.loading = False
+
+            self.count_label.setText(f"{self.question_list.count()} / {len(rows)} shown")
+            if self.question_list.count() == 0:
+                self.clear_editor()
+                self.status.setText("No questions match the current filters.")
+            elif not (selected is not None and self._select_id(selected)):
+                self.question_list.setCurrentRow(0)
+
+        def clear_editor(self) -> None:
+            self.loading = True
+            self.current_id = None
+            self.meta_label.setText("No question selected.")
+            self.topic_edit.setCurrentText("")
+            self.question_edit.clear()
+            for edit in self.option_edits:
+                edit.clear()
+            self.answer_edit.clear()
+            self.reviewed_check.setChecked(False)
+            self.editor_panel.setEnabled(False)
+            self.dirty = False
+            self.loading = False
+
+        def load_item(self, question_id: int) -> None:
+            item = self.items_by_id.get(question_id)
+            if item is None:
+                self.clear_editor()
+                return
+            self.loading = True
+            self.current_id = question_id
+            self.editor_panel.setEnabled(True)
+            self.meta_label.setText(
+                f"Question #{question_id} | page {item['page_no']} | "
+                f"confidence {float(item['confidence']):.0%}"
+            )
+            self.topic_edit.setCurrentText(str(item["topic"]))
+            self.question_edit.setPlainText(str(item["question"]))
+            options = list(item["options"])
+            for index, edit in enumerate(self.option_edits):
+                edit.setText(str(options[index]) if index < len(options) else "")
+            self.answer_edit.setText(str(item["answer"]))
+            self.reviewed_check.setChecked(bool(item.get("reviewed")))
+            self.loading = False
+            self.dirty = False
+
+        def _on_selection_changed(
+            self,
+            current: QListWidgetItem | None,
+            previous: QListWidgetItem | None,
+        ) -> None:
+            if self.loading:
+                return
+            if self.dirty and self.current_id is not None:
+                if not self.save_current(show_message=False, reexport=False):
+                    self.loading = True
+                    self._select_id(self.current_id)
+                    self.loading = False
+                    return
+            if current is None:
+                self.clear_editor()
+                return
+            self.load_item(int(current.data(Qt.UserRole)))
+
+        def save_current(self, *, show_message: bool, reexport: bool) -> bool:
+            if self.current_id is None:
+                return True
+            item = self.items_by_id.get(self.current_id)
+            if item is None:
+                return True
+            question = self.question_edit.toPlainText().strip()
+            if not question:
+                message = "Question text cannot be empty."
+                self.status.setText(message)
+                if show_message:
+                    QMessageBox.warning(self, "Question required", message)
+                return False
+            topic = self.topic_edit.currentText().strip() or str(item["topic"])
+            options = [edit.text().strip() for edit in self.option_edits]
+            while options and not options[-1]:
+                options.pop()
+            answer = self.answer_edit.text().strip()
+            reviewed = self.reviewed_check.isChecked()
+            self.database.update_question(
+                self.current_id,
+                topic=topic,
+                question=question,
+                options=options,
+                answer=answer,
+                reviewed=reviewed,
+            )
+            item.update(
+                {
+                    "topic": topic,
+                    "question": question,
+                    "options": options,
+                    "answer": answer,
+                    "reviewed": 1 if reviewed else 0,
+                }
+            )
+            self.dirty = False
+            self.refresh_list_item(self.current_id)
+            exported = True
+            if reexport:
+                exported = self.export_changes()
+            if exported:
+                self.status.setText("Saved and re-exported." if reexport else "Saved.")
+            return True
+
+        def refresh_list_item(self, question_id: int) -> None:
+            item = self.items_by_id.get(question_id)
+            if item is None:
+                return
+            for index in range(self.question_list.count()):
+                list_item = self.question_list.item(index)
+                if list_item.data(Qt.UserRole) == question_id:
+                    list_item.setText(self._item_text(item))
+                    return
+
+        def export_changes(self) -> bool:
+            try:
+                export_all(
+                    self.database,
+                    self.run_id,
+                    self.db_path.parent,
+                    self.topic_order,
+                    title=self.source_stem.replace("_", " "),
+                )
+            except Exception as exc:
+                message = f"Changes were saved, but re-export failed: {exc}"
+                self.status.setText(message)
+                QMessageBox.warning(self, "Export failed", message)
+                return False
+            return True
+
+        def save_and_export(self) -> None:
+            self.save_current(show_message=True, reexport=True)
+
+        def mark_reviewed(self) -> None:
+            self.reviewed_check.setChecked(True)
+            self.save_current(show_message=True, reexport=True)
+
+        def closeEvent(self, event: object) -> None:
+            if self.dirty and self.current_id is not None:
+                answer = QMessageBox.question(
+                    self,
+                    "Unsaved changes",
+                    "Save changes before closing?",
+                    QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+                )
+                if answer == QMessageBox.Cancel:
+                    event.ignore()
+                    return
+                if answer == QMessageBox.Save:
+                    if not self.save_current(show_message=True, reexport=True):
+                        event.ignore()
+                        return
+            self.database.close()
+            event.accept()
+
     class MainWindow(QMainWindow):
         def __init__(self, initial_pdf: Path | None = None) -> None:
             super().__init__()
             self.worker: PipelineWorker | None = None
             self.last_output: Path | None = None
+            self.last_db: Path | None = None
+            self.last_run_id: int | None = None
             self.setWindowTitle("Question Bank Builder")
             self.resize(860, 720)
             self.setAcceptDrops(True)
@@ -136,10 +487,14 @@ def main(pdf: str | Path | None = None) -> int:
             actions = QHBoxLayout()
             self.start_button = QPushButton("Start extraction")
             self.start_button.clicked.connect(self.start)
+            self.review_button = QPushButton("Review questions")
+            self.review_button.setEnabled(False)
+            self.review_button.clicked.connect(self.open_review)
             self.open_button = QPushButton("Open output folder")
             self.open_button.setEnabled(False)
             self.open_button.clicked.connect(self.open_output)
             actions.addWidget(self.start_button)
+            actions.addWidget(self.review_button)
             actions.addWidget(self.open_button)
             actions.addStretch(1)
             layout.addLayout(actions)
@@ -225,6 +580,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.progress.setValue(0)
             self.status.setText("Starting…")
             self.start_button.setEnabled(False)
+            self.review_button.setEnabled(False)
             self.open_button.setEnabled(False)
             self.worker = PipelineWorker(source, config)
             self.worker.progress.connect(self.on_progress)
@@ -245,6 +601,9 @@ def main(pdf: str | Path | None = None) -> int:
             self.progress.setValue(100)
             self.status.setText(f"Finished: {result.question_count} questions.")
             self.last_output = Path(result.outputs["txt"]).parent
+            self.last_db = Path(result.db_path)
+            self.last_run_id = int(result.run_id)
+            self.review_button.setEnabled(result.question_count > 0)
             self.open_button.setEnabled(True)
             self.log.appendPlainText(
                 f"Done. {result.question_count} questions, {result.ocr_pages} OCR pages."
@@ -263,6 +622,15 @@ def main(pdf: str | Path | None = None) -> int:
             self.status.setText("Failed.")
             self.log.appendPlainText(f"Error: {message}")
             QMessageBox.critical(self, "Extraction failed", message)
+
+        def open_review(self) -> None:
+            if not self.last_db or self.last_run_id is None:
+                return
+            try:
+                window = ReviewWindow(self.last_db, self.last_run_id, self)
+                window.exec()
+            except Exception as exc:
+                QMessageBox.critical(self, "Review failed", str(exc))
 
         def open_output(self) -> None:
             if self.last_output:
