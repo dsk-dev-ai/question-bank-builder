@@ -1,0 +1,16 @@
+profile: maths
+output_dir: output
+min_question_length: 12
+max_question_length: 700
+max_pipes: 1
+deduplicate: true
+page_range: null
+confidence_review_threshold: 0.70
+
+ocr:
+  mode: auto
+  dpi: 300
+  lang: mar+eng
+  min_chars: 40
+  workers: 4
+  psm: 6

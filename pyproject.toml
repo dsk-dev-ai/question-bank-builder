@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qbank-desktop"
+version = "0.1.0"
+description = "Offline desktop question-bank builder for PDFs"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "dsk-dev-ai" }]
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+desktop = ["PySide6>=6.6"]
+pdfium = ["pypdfium2>=4.30"]
+dev = ["pytest>=8.0", "ruff>=0.5"]
+
+[project.scripts]
+qbank = "qbank.cli:main"
+qbank-desktop = "qbank.desktop.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

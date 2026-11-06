@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Test and tooling caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local data and generated output
+output/
+*_output/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.pdf
+!tests/fixtures/*.pdf
+
+# Packaged artifacts
+*.exe
+*.msi
+*.deb
+*.AppImage
+*.spec

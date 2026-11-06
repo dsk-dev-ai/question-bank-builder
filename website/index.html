@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Question Bank Builder — offline PDF question extraction</title>
+  <meta name="description" content="Build clean, topic-wise question banks from large PDFs. Everything runs offline on your computer.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <strong>Question Bank Builder</strong>
+      <div>
+        <a href="#features">Features</a>
+        <a href="#privacy">Privacy</a>
+        <a href="https://github.com/dsk-dev-ai/question-bank-builder">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Offline desktop app · Windows and Linux</p>
+      <h1>Turn huge PDF question banks into clean, topic-wise question data.</h1>
+      <p class="lede">
+        Question Bank Builder extracts questions, options, and answers locally,
+        cleans OCR noise, classifies topics, and exports TXT, JSON, CSV, or HTML.
+        Your PDFs never leave your computer.
+      </p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/dsk-dev-ai/question-bank-builder/releases/latest">
+          Download latest release
+        </a>
+        <a class="button" href="https://github.com/dsk-dev-ai/question-bank-builder">
+          View source
+        </a>
+      </div>
+      <p class="note">Early alpha. Installers and signed builds are coming.</p>
+    </section>
+
+    <section id="features">
+      <h2>Built for large exam PDFs</h2>
+      <div class="grid">
+        <article>
+          <h3>Local extraction</h3>
+          <p>Poppler text extraction with Tesseract OCR fallback for scanned pages.</p>
+        </article>
+        <article>
+          <h3>Topic-wise output</h3>
+          <p>Configurable rules classify questions into maths topics and reject non-maths false positives.</p>
+        </article>
+        <article>
+          <h3>Reviewable data</h3>
+          <p>Per-question confidence, page provenance, and a SQLite project database.</p>
+        </article>
+        <article>
+          <h3>Portable exports</h3>
+          <p>TXT, JSONL, CSV, and HTML without a cloud account or upload step.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="privacy" class="privacy">
+      <h2>Privacy by design</h2>
+      <p>
+        This website only hosts downloads, documentation, and release notes.
+        The desktop app performs all PDF reading, OCR, classification, and export
+        on the user's own CPU. No PDF content is sent to a server.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Question Bank Builder · Offline-first question extraction</p>
+  </footer>
+</body>
+</html>
