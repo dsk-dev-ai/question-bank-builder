@@ -1,0 +1,27 @@
+name: marathi
+label: Marathi
+description: Marathi language, grammar, vocabulary, literature, and comprehension.
+include_unmatched: false
+fallback_topic: Unclassified
+requires_digit: false
+min_question_length: 12
+max_question_length: 1000
+max_pipes: 2
+
+blacklist:
+  - "Question ID"
+  - "Question Type"
+  - "Chosen Option"
+  - "Status :"
+  - "Copyright"
+  - "Report each question"
+
+topics:
+  - name: व्याकरण
+    pattern: '(?:व्याकरण|संधी|समास|विभक्ती|क्रियापद|विशेषण|क्रियाविशेषण|उपसर्ग|प्रत्यय|वचन|लिंग|काळ|सर्वनाम|शब्दसिद्धी|वाक्यरचना|विरामचिन्हे)'
+  - name: शब्दसंग्रह
+    pattern: '(?:समानार्थी|विरुद्धार्थी|म्हणी|वाक्प्रचार|शब्दसमूह|अनेकाथी|शब्दसंग्रह)'
+  - name: भाषा-बोध
+    pattern: '(?:उतारा|आकलन|एक शब्दात|रिकाम्या जागा|जोड्या|भाषाबोध)'
+  - name: साहित्य
+    pattern: '(?:साहित्य|कविता|लेखक|कवी|कादंबरी|कथा|नाटक|समीक्षा|चरित्र|प्रवासवर्णन)'

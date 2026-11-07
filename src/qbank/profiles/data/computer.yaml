@@ -1,0 +1,33 @@
+name: computer
+label: Computer
+description: Computer fundamentals, office tools, networking, databases, programming, and security.
+include_unmatched: false
+fallback_topic: Unclassified
+requires_digit: false
+min_question_length: 12
+max_question_length: 1000
+max_pipes: 2
+
+blacklist:
+  - "Question ID"
+  - "Question Type"
+  - "Chosen Option"
+  - "Status :"
+  - "Copyright"
+  - "Report each question"
+
+topics:
+  - name: Computer Fundamentals
+    pattern: '(?:संगणक|हार्डवेअर|सॉफ्टवेअर|मेमरी|प्रोसेसर|इनपुट|आउटपुट|\b(?:computer|hardware|software|memory|processor|input|output|cpu|ram|rom)\b)'
+  - name: Operating Systems
+    pattern: '(?:ऑपरेटिंग सिस्टम|विंडोज|लिनक्स|\b(?:operating system|windows|linux|unix|android|ios)\b)'
+  - name: MS Office
+    pattern: '(?:\b(?:ms word|microsoft word|excel|powerpoint|spreadsheet|presentation|word processor)\b)'
+  - name: Internet and Networking
+    pattern: '(?:इंटरनेट|नेटवर्क|ईमेल|वेब|ब्राउझर|\b(?:internet|network|email|web|browser|http|ip address|lan|wan)\b)'
+  - name: Database
+    pattern: '(?:डेटाबेस|डेटा|सारणी|\b(?:database|dbms|sql|table|record|query)\b)'
+  - name: Programming
+    pattern: '(?:प्रोग्रामिंग|प्रोग्राम|कोड|\b(?:programming|program|code|python|java|c\+\+|javascript|algorithm)\b)'
+  - name: Cyber Security
+    pattern: '(?:सायबर|सुरक्षा|व्हायरस|फसवणूक|\b(?:cyber|security|virus|malware|phishing|firewall|encryption)\b)'

@@ -1,0 +1,29 @@
+name: english
+label: English
+description: English language, grammar, vocabulary, comprehension, and literature.
+include_unmatched: false
+fallback_topic: Unclassified
+requires_digit: false
+min_question_length: 12
+max_question_length: 1000
+max_pipes: 2
+
+blacklist:
+  - "Question ID"
+  - "Question Type"
+  - "Chosen Option"
+  - "Status :"
+  - "Copyright"
+  - "Report each question"
+
+topics:
+  - name: Grammar
+    pattern: '(?:\b(?:grammar|tense|preposition|article|conjunction|pronoun|verb|active voice|passive voice|narration|clause|sentence correction|spot the error)\b)'
+  - name: Vocabulary
+    pattern: '(?:\b(?:synonym|antonym|vocabulary|one word|idiom|phrase|spelling|homophone)\b)'
+  - name: Comprehension
+    pattern: '(?:\b(?:comprehension|passage|cloze test|reading)\b)'
+  - name: Sentence Arrangement
+    pattern: '(?:\b(?:jumbled|sentence arrangement|para jumble|ordering)\b)'
+  - name: Literature
+    pattern: '(?:\b(?:literature|author|poet|novel|drama|poetry)\b)'

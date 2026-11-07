@@ -1,0 +1,35 @@
+name: general-knowledge
+label: General Knowledge
+description: History, geography, polity, economy, science, current affairs, sports, and awards.
+include_unmatched: false
+fallback_topic: Unclassified
+requires_digit: false
+min_question_length: 12
+max_question_length: 1000
+max_pipes: 2
+
+blacklist:
+  - "Question ID"
+  - "Question Type"
+  - "Chosen Option"
+  - "Status :"
+  - "Copyright"
+  - "Report each question"
+
+topics:
+  - name: History
+    pattern: '(?:इतिहास|स्वातंत्र्य|राजवंश|साम्राज्य|युद्ध|\b(?:history|historical|freedom struggle|dynasty|empire|war)\b)'
+  - name: Geography
+    pattern: '(?:भूगोल|नदी|पर्वत|सागर|हवामान|राज्य|देश|\b(?:geography|river|mountain|ocean|climate|state|country)\b)'
+  - name: Polity
+    pattern: '(?:राज्यशास्त्र|संविधान|संसद|न्यायालय|अनुच्छेद|राष्ट्रपती|निवडणूक|\b(?:polity|constitution|parliament|court|article|president|election)\b)'
+  - name: Economy
+    pattern: '(?:अर्थशास्त्र|अर्थव्यवस्था|बजेट|बँक|चलन|कर|\b(?:economy|economics|budget|bank|currency|tax|gdp)\b)'
+  - name: Science
+    pattern: '(?:विज्ञान|भौतिक|रसायन|जीवशास्त्र|वनस्पती|प्राणी|\b(?:science|physics|chemistry|biology|botany|zoology)\b)'
+  - name: Current Affairs
+    pattern: '(?:चालू घडामोडी|ताज्या घडामोडी|चालू घडामोडी|\b(?:current affairs|current events|recent development)\b)'
+  - name: Sports
+    pattern: '(?:क्रीडा|खेळ|ऑलिंपिक|क्रिकेट|हॉकी|फुटबॉल|\b(?:sports|game|olympic|cricket|hockey|football)\b)'
+  - name: Awards
+    pattern: '(?:पुरस्कार|सन्मान|ज्ञानपीठ|नोबेल|\b(?:award|honour|honor|nobel|prize)\b)'

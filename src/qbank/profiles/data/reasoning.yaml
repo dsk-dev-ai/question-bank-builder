@@ -1,0 +1,27 @@
+name: reasoning
+label: Reasoning
+description: Reasoning and mental-ability questions with Marathi and English keywords.
+include_unmatched: false
+fallback_topic: Unclassified
+requires_digit: false
+min_question_length: 12
+max_question_length: 1000
+max_pipes: 2
+
+blacklist:
+  - "Question ID"
+  - "Question Type"
+  - "Chosen Option"
+  - "Status :"
+  - "Copyright"
+  - "Report each question"
+
+topics:
+  - name: Verbal Reasoning
+    pattern: '(?:तर्क|शब्दसंबंध|समानता|विसंगत|अक्षरमालिका|संख्या मालिका|कोड|संकेत|रक्तसंबंध|दिशा|वय|क्रमवारी|\b(?:verbal reasoning|analogy|odd man out|series|sequence|coding|decoding|blood relation|direction|ranking|order)\b)'
+  - name: Non-Verbal Reasoning
+    pattern: '(?:आकृती|चित्र|आरसा|जलप्रतिबिंब|कापून|दुमडून|\b(?:non-verbal|figure|mirror image|water image|paper folding|paper cutting|embedded figure)\b)'
+  - name: Analytical Reasoning
+    pattern: '(?:विश्लेषण|न्याय|युक्तिवाद|गृहीतक|निष्कर्ष|बैठक व्यवस्था|रचना|\b(?:analytical|syllogism|statement|assumption|conclusion|puzzle|seating arrangement|logical)\b)'
+  - name: Decision Making
+    pattern: '(?:निर्णय|समस्या सोडवणे|\b(?:decision making|problem solving|judgement)\b)'

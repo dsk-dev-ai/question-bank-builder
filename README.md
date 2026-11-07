@@ -13,7 +13,8 @@ present but has not yet been packaged for Windows or Linux.
 - Automatic OCR fallback with Tesseract (`mar+eng`).
 - Question and option parsing for common exam-PDF layouts.
 - Marathi/English OCR cleanup and false-positive filters.
-- Subject profiles: built-in `maths`, plus `general` for any subject.
+- Subject profiles: `maths`, `reasoning`, `marathi`, `english`,
+  `general-knowledge`, `computer`, plus `general` for any subject.
 - Custom YAML subject profiles with topic rules, exclusions, and fallback topics.
 - Subject and topic selection in the desktop UI and CLI.
 - Review/edit screen with search, topic filters, low-confidence and unreviewed filters.
@@ -103,9 +104,11 @@ Outputs:
 
 ## Subjects and custom profiles
 
-The desktop app shows a **Subject** selector and a topic checklist. `general`
-is a catch-all profile that keeps unmatched questions, while `maths` is strict
-and drops questions that do not look mathematical.
+The desktop app shows a **Subject** selector and a topic checklist. Built-in
+profiles are `maths`, `reasoning`, `marathi`, `english`, `general-knowledge`,
+and `computer`. `general` is a catch-all profile that keeps unmatched questions,
+while the subject-specific profiles are strict and drop questions that do not
+match their topic rules.
 
 To add another subject, create a YAML file in one of these locations:
 
