@@ -130,6 +130,18 @@ def _package_profile_dir() -> Path:
     return Path(__file__).parent / "profiles" / "data"
 
 
+def user_profile_dir() -> Path:
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata) / "qbank" / "profiles"
+    else:
+        xdg_config = os.environ.get("XDG_CONFIG_HOME")
+        if xdg_config:
+            return Path(xdg_config) / "qbank" / "profiles"
+    return Path.home() / ".config" / "qbank" / "profiles"
+
+
 def _profile_dirs() -> list[Path]:
     dirs: list[Path] = []
     env_dirs = os.environ.get("QBANK_PROFILE_DIR", "")
@@ -140,7 +152,7 @@ def _profile_dirs() -> list[Path]:
         [
             Path.cwd() / "configs" / "profiles",
             Path.cwd() / "profiles",
-            Path.home() / ".config" / "qbank" / "profiles",
+            user_profile_dir(),
         ]
     )
     return [directory for directory in dirs if directory.exists()]

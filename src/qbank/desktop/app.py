@@ -15,6 +15,7 @@ def main(pdf: str | Path | None = None) -> int:
             QDialog,
             QFileDialog,
             QFormLayout,
+            QHeaderView,
             QHBoxLayout,
             QLabel,
             QLineEdit,
@@ -27,6 +28,8 @@ def main(pdf: str | Path | None = None) -> int:
             QProgressBar,
             QPushButton,
             QSplitter,
+            QTableWidget,
+            QTableWidgetItem,
             QVBoxLayout,
             QWidget,
         )
@@ -38,10 +41,11 @@ def main(pdf: str | Path | None = None) -> int:
         )
         return 1
 
-    from ..classification import discover_profiles, load_profile
+    from ..classification import discover_profiles, load_profile, user_profile_dir
     from ..config import OCRConfig, PipelineConfig
     from ..export import export_all
     from ..pipeline import run_pipeline
+    from ..profile_writer import slugify, write_keyword_profile
     from ..storage import Database
 
     class PipelineWorker(QThread):
@@ -476,6 +480,154 @@ def main(pdf: str | Path | None = None) -> int:
             self.database.close()
             event.accept()
 
+    class ProfileBuilderDialog(QDialog):
+        def __init__(self, parent: QWidget | None = None) -> None:
+            super().__init__(parent)
+            self.setWindowTitle("Add subject")
+            self.resize(680, 580)
+            self.created: Path | None = None
+
+            layout = QVBoxLayout(self)
+            form = QFormLayout()
+            self.name_edit = QLineEdit()
+            self.name_edit.setPlaceholderText("e.g. Reasoning, Marathi, Current Affairs")
+            self.name_edit.textChanged.connect(self.update_slug)
+            form.addRow("Subject name", self.name_edit)
+            self.slug_label = QLabel("custom-subject")
+            form.addRow("Profile ID", self.slug_label)
+            self.description_edit = QLineEdit()
+            self.description_edit.setPlaceholderText("Optional description")
+            form.addRow("Description", self.description_edit)
+            self.include_unmatched_check = QCheckBox("Keep unmatched questions")
+            self.include_unmatched_check.setToolTip(
+                "Store questions that match no topic under the fallback topic."
+            )
+            form.addRow("", self.include_unmatched_check)
+            self.fallback_edit = QLineEdit("Other / Unclassified")
+            form.addRow("Fallback topic", self.fallback_edit)
+            layout.addLayout(form)
+
+            layout.addWidget(QLabel("Topics and keywords"))
+            self.topic_table = QTableWidget(0, 3)
+            self.topic_table.setHorizontalHeaderLabels(
+                ["Topic", "Keywords (comma separated)", "Needs digit"]
+            )
+            self.topic_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+            layout.addWidget(self.topic_table, 1)
+
+            topic_actions = QHBoxLayout()
+            add_topic = QPushButton("Add topic")
+            add_topic.clicked.connect(lambda: self.add_topic_row())
+            remove_topic = QPushButton("Remove selected")
+            remove_topic.clicked.connect(self.remove_topics)
+            topic_actions.addWidget(add_topic)
+            topic_actions.addWidget(remove_topic)
+            topic_actions.addStretch(1)
+            layout.addLayout(topic_actions)
+
+            buttons = QHBoxLayout()
+            cancel = QPushButton("Cancel")
+            cancel.clicked.connect(self.reject)
+            save = QPushButton("Save subject")
+            save.clicked.connect(self.save)
+            buttons.addStretch(1)
+            buttons.addWidget(cancel)
+            buttons.addWidget(save)
+            layout.addLayout(buttons)
+
+            self.add_topic_row()
+
+        def update_slug(self, *_: object) -> None:
+            self.slug_label.setText(slugify(self.name_edit.text()))
+
+        def add_topic_row(
+            self,
+            name: str = "",
+            keywords: str = "",
+            requires_digit: bool = False,
+        ) -> None:
+            row = self.topic_table.rowCount()
+            self.topic_table.insertRow(row)
+            self.topic_table.setItem(row, 0, QTableWidgetItem(name))
+            self.topic_table.setItem(row, 1, QTableWidgetItem(keywords))
+            digit = QTableWidgetItem("")
+            digit.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            digit.setCheckState(Qt.Checked if requires_digit else Qt.Unchecked)
+            self.topic_table.setItem(row, 2, digit)
+
+        def remove_topics(self) -> None:
+            rows = sorted(
+                {index.row() for index in self.topic_table.selectedIndexes()},
+                reverse=True,
+            )
+            for row in rows:
+                self.topic_table.removeRow(row)
+
+        def save(self) -> None:
+            name = self.name_edit.text().strip()
+            if not name:
+                QMessageBox.warning(self, "Subject required", "Enter a subject name.")
+                return
+
+            topics: list[dict[str, object]] = []
+            for row in range(self.topic_table.rowCount()):
+                topic_item = self.topic_table.item(row, 0)
+                keyword_item = self.topic_table.item(row, 1)
+                topic = (topic_item.text() if topic_item else "").strip()
+                keywords = (keyword_item.text() if keyword_item else "").strip()
+                if not topic and not keywords:
+                    continue
+                if not topic or not keywords:
+                    QMessageBox.warning(
+                        self,
+                        "Incomplete topic",
+                        f"Row {row + 1} needs both a topic name and keywords.",
+                    )
+                    return
+                digit_item = self.topic_table.item(row, 2)
+                topics.append(
+                    {
+                        "name": topic,
+                        "keywords": keywords,
+                        "requires_digit": bool(
+                            digit_item and digit_item.checkState() == Qt.Checked
+                        ),
+                    }
+                )
+            if not topics:
+                QMessageBox.warning(
+                    self,
+                    "Topics required",
+                    "Add at least one topic with keywords.",
+                )
+                return
+
+            slug = slugify(name)
+            path = user_profile_dir() / f"{slug}.yaml"
+            if path.exists():
+                answer = QMessageBox.question(
+                    self,
+                    "Replace subject",
+                    f"A profile named '{slug}' already exists. Replace it?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if answer != QMessageBox.Yes:
+                    return
+            try:
+                self.created = write_keyword_profile(
+                    path,
+                    name=name,
+                    description=self.description_edit.text(),
+                    topics=topics,
+                    include_unmatched=self.include_unmatched_check.isChecked(),
+                    fallback_topic=self.fallback_edit.text(),
+                )
+            except Exception as exc:
+                QMessageBox.critical(self, "Could not save subject", str(exc))
+                return
+            self.accept()
+
     class MainWindow(QMainWindow):
         def __init__(self, initial_pdf: Path | None = None) -> None:
             super().__init__()
@@ -530,7 +682,17 @@ def main(pdf: str | Path | None = None) -> int:
             for info in self.profiles.values():
                 self.profile_combo.addItem(info.label, info.name)
             self.profile_combo.currentIndexChanged.connect(self.on_profile_changed)
-            form.addRow("Subject", self.profile_combo)
+            add_subject = QPushButton("Add…")
+            add_subject.setToolTip("Create a custom keyword-based subject profile.")
+            add_subject.clicked.connect(self.add_subject)
+            profiles_folder = QPushButton("Folder")
+            profiles_folder.setToolTip("Open the custom profiles folder.")
+            profiles_folder.clicked.connect(self.open_profiles_folder)
+            subject_row = QHBoxLayout()
+            subject_row.addWidget(self.profile_combo, 1)
+            subject_row.addWidget(add_subject)
+            subject_row.addWidget(profiles_folder)
+            form.addRow("Subject", subject_row)
 
             self.all_topics_check = QCheckBox("All topics")
             self.all_topics_check.setChecked(True)
@@ -700,6 +862,29 @@ def main(pdf: str | Path | None = None) -> int:
             self.status.setText("Failed.")
             self.log.appendPlainText(f"Error: {message}")
             QMessageBox.critical(self, "Extraction failed", message)
+
+        def reload_profiles(self, select_name: str | None = None) -> None:
+            current = select_name or self.profile_combo.currentData()
+            self.profiles = {info.name: info for info in discover_profiles()}
+            self.profile_combo.blockSignals(True)
+            self.profile_combo.clear()
+            for info in self.profiles.values():
+                self.profile_combo.addItem(info.label, info.name)
+            self.profile_combo.blockSignals(False)
+            index = self.profile_combo.findData(current)
+            self.profile_combo.setCurrentIndex(index if index >= 0 else 0)
+            self.on_profile_changed()
+
+        def add_subject(self) -> None:
+            dialog = ProfileBuilderDialog(self)
+            if dialog.exec() == QDialog.Accepted and dialog.created is not None:
+                self.reload_profiles(dialog.created.stem)
+                self.status.setText(f"Added subject: {dialog.created.stem}")
+
+        def open_profiles_folder(self) -> None:
+            path = user_profile_dir()
+            path.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
         def restore_settings(self) -> None:
             geometry = self.settings.value("window/geometry")

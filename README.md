@@ -110,11 +110,15 @@ and `computer`. `general` is a catch-all profile that keeps unmatched questions,
 while the subject-specific profiles are strict and drop questions that do not
 match their topic rules.
 
-To add another subject, create a YAML file in one of these locations:
+In the desktop app, use **Add…** next to the Subject selector to create a
+keyword-based profile without writing YAML. The **Folder** button opens the
+custom profile directory so profiles can be edited or shared.
+
+To add another subject manually, create a YAML file in one of these locations:
 
 - `./configs/profiles/`
 - `./profiles/`
-- `~/.config/qbank/profiles/`
+- `~/.config/qbank/profiles/` (Linux) or `%APPDATA%\qbank\profiles` (Windows)
 - any directory in `QBANK_PROFILE_DIR`
 
 Example:
@@ -152,6 +156,7 @@ qbank-desktop
 Choose a PDF, subject, topics, OCR mode, and page range, then start extraction.
 After extraction, open **Review questions** to:
 
+- Add custom subjects with keyword-based topic rules.
 - Filter by topic, confidence, review status, or text search.
 - Correct the topic, question, options, or answer.
 - Mark questions reviewed, delete bad extractions, and track review progress.
