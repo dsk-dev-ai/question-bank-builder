@@ -6,7 +6,7 @@ from pathlib import Path
 
 def main(pdf: str | Path | None = None) -> int:
     try:
-        from PySide6.QtCore import Qt, QThread, QUrl, Signal
+        from PySide6.QtCore import QSettings, Qt, QThread, QUrl, Signal
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtWidgets import (
             QApplication,
@@ -21,6 +21,7 @@ def main(pdf: str | Path | None = None) -> int:
             QListWidget,
             QListWidgetItem,
             QMainWindow,
+            QMenu,
             QMessageBox,
             QPlainTextEdit,
             QProgressBar,
@@ -72,6 +73,10 @@ def main(pdf: str | Path | None = None) -> int:
             super().__init__(parent)
             self.setWindowTitle("Review questions")
             self.resize(1040, 760)
+            self.settings = QSettings("dsk-dev-ai", "QuestionBankBuilder")
+            geometry = self.settings.value("review/geometry")
+            if geometry:
+                self.restoreGeometry(geometry)
             self.database = Database(db_path)
             self.db_path = Path(db_path)
             self.run_id = run_id
@@ -409,6 +414,8 @@ def main(pdf: str | Path | None = None) -> int:
                     if not self.save_current(show_message=True, reexport=True):
                         event.ignore()
                         return
+            self.settings.setValue("review/geometry", self.saveGeometry())
+            self.settings.sync()
             self.database.close()
             event.accept()
 
@@ -419,6 +426,8 @@ def main(pdf: str | Path | None = None) -> int:
             self.last_output: Path | None = None
             self.last_db: Path | None = None
             self.last_run_id: int | None = None
+            self.settings = QSettings("dsk-dev-ai", "QuestionBankBuilder")
+            self.recent_pdfs: list[str] = []
             self.setWindowTitle("Question Bank Builder")
             self.resize(860, 720)
             self.setAcceptDrops(True)
@@ -441,9 +450,14 @@ def main(pdf: str | Path | None = None) -> int:
             self.pdf_edit.setPlaceholderText("Choose a PDF or drag one here")
             browse_pdf = QPushButton("Browse…")
             browse_pdf.clicked.connect(self.choose_pdf)
+            self.recent_button = QPushButton("Recent…")
+            self.recent_button.setEnabled(False)
+            self.recent_menu = QMenu(self)
+            self.recent_button.setMenu(self.recent_menu)
             pdf_row = QHBoxLayout()
             pdf_row.addWidget(self.pdf_edit, 1)
             pdf_row.addWidget(browse_pdf)
+            pdf_row.addWidget(self.recent_button)
             form.addRow("PDF", pdf_row)
 
             self.output_edit = QLineEdit(str(Path.cwd() / "output"))
@@ -513,6 +527,7 @@ def main(pdf: str | Path | None = None) -> int:
 
             self.setCentralWidget(central)
             self.on_profile_changed()
+            self.restore_settings()
             if initial_pdf:
                 self.set_pdf(Path(initial_pdf))
 
@@ -569,6 +584,7 @@ def main(pdf: str | Path | None = None) -> int:
                         "Select at least one topic, or tick “All topics”.",
                     )
                     return
+            self.remember_pdf(source)
             config = PipelineConfig(
                 profile=self.profile_combo.currentData(),
                 output_dir=output,
@@ -610,6 +626,7 @@ def main(pdf: str | Path | None = None) -> int:
             )
             for kind, path in result.outputs.items():
                 self.log.appendPlainText(f"{kind}: {path}")
+            self.save_settings()
             QMessageBox.information(
                 self,
                 "Extraction complete",
@@ -619,9 +636,127 @@ def main(pdf: str | Path | None = None) -> int:
 
         def on_failed(self, message: str) -> None:
             self.start_button.setEnabled(True)
+            self.review_button.setEnabled(
+                self.last_db is not None and self.last_run_id is not None
+            )
+            self.open_button.setEnabled(self.last_output is not None)
             self.status.setText("Failed.")
             self.log.appendPlainText(f"Error: {message}")
             QMessageBox.critical(self, "Extraction failed", message)
+
+        def restore_settings(self) -> None:
+            geometry = self.settings.value("window/geometry")
+            if geometry:
+                self.restoreGeometry(geometry)
+
+            pdf_path = str(self.settings.value("last/pdf", "") or "")
+            output = str(self.settings.value("last/output", "") or "")
+            if pdf_path and Path(pdf_path).exists():
+                self.pdf_edit.setText(pdf_path)
+            if output:
+                self.output_edit.setText(output)
+
+            profile = str(self.settings.value("last/profile", "") or "")
+            if profile:
+                index = self.profile_combo.findData(profile)
+                if index >= 0:
+                    self.profile_combo.setCurrentIndex(index)
+            ocr_mode = str(self.settings.value("last/ocr_mode", "auto") or "auto")
+            ocr_index = self.ocr_combo.findData(ocr_mode)
+            if ocr_index >= 0:
+                self.ocr_combo.setCurrentIndex(ocr_index)
+            self.pages_edit.setText(str(self.settings.value("last/page_range", "") or ""))
+
+            all_topics = bool(self.settings.value("last/all_topics", True, type=bool))
+            self.all_topics_check.setChecked(all_topics)
+            saved_topics = self.settings.value("last/topics", []) or []
+            if isinstance(saved_topics, str):
+                saved_topics = [saved_topics]
+            selected = {str(topic) for topic in saved_topics}
+            if not all_topics and selected:
+                for index in range(self.topics_list.count()):
+                    item = self.topics_list.item(index)
+                    item.setCheckState(
+                        Qt.Checked if item.text() in selected else Qt.Unchecked
+                    )
+
+            recent = self.settings.value("recent/pdf", []) or []
+            if isinstance(recent, str):
+                recent = [recent]
+            self.recent_pdfs = [str(path) for path in recent if Path(str(path)).exists()][:10]
+            self.refresh_recent_menu()
+
+        def save_settings(self) -> None:
+            self.settings.setValue("window/geometry", self.saveGeometry())
+            self.settings.setValue("last/pdf", self.pdf_edit.text().strip())
+            self.settings.setValue("last/output", self.output_edit.text().strip())
+            self.settings.setValue("last/profile", self.profile_combo.currentData() or "")
+            self.settings.setValue("last/ocr_mode", self.ocr_combo.currentData() or "auto")
+            self.settings.setValue("last/page_range", self.pages_edit.text().strip())
+            all_topics = self.all_topics_check.isChecked()
+            self.settings.setValue("last/all_topics", all_topics)
+            if all_topics:
+                topics: list[str] = []
+            else:
+                topics = [
+                    self.topics_list.item(index).text()
+                    for index in range(self.topics_list.count())
+                    if self.topics_list.item(index).checkState() == Qt.Checked
+                ]
+            self.settings.setValue("last/topics", topics)
+            self.settings.setValue("recent/pdf", self.recent_pdfs[:10])
+            self.settings.sync()
+
+        def remember_pdf(self, path: Path) -> None:
+            value = str(path.expanduser().resolve())
+            if value in self.recent_pdfs:
+                self.recent_pdfs.remove(value)
+            self.recent_pdfs.insert(0, value)
+            self.recent_pdfs = self.recent_pdfs[:10]
+            self.settings.setValue("recent/pdf", self.recent_pdfs)
+            self.settings.sync()
+            self.refresh_recent_menu()
+
+        def refresh_recent_menu(self) -> None:
+            self.recent_menu.clear()
+            for path in self.recent_pdfs:
+                action = self.recent_menu.addAction(Path(path).name)
+                action.setToolTip(path)
+                action.triggered.connect(
+                    lambda checked=False, selected=path: self.open_recent(selected)
+                )
+            if self.recent_pdfs:
+                self.recent_menu.addSeparator()
+                clear_action = self.recent_menu.addAction("Clear recent")
+                clear_action.triggered.connect(self.clear_recent)
+            self.recent_button.setEnabled(bool(self.recent_pdfs))
+
+        def open_recent(self, path: str) -> None:
+            source = Path(path)
+            if not source.exists():
+                self.recent_pdfs = [item for item in self.recent_pdfs if item != path]
+                self.refresh_recent_menu()
+                return
+            self.pdf_edit.setText(str(source))
+            self.output_edit.setText(str(source.parent / f"{source.stem}_output"))
+
+        def clear_recent(self) -> None:
+            self.recent_pdfs = []
+            self.settings.setValue("recent/pdf", [])
+            self.settings.sync()
+            self.refresh_recent_menu()
+
+        def closeEvent(self, event: object) -> None:
+            if self.worker and self.worker.isRunning():
+                QMessageBox.warning(
+                    self,
+                    "Extraction running",
+                    "Wait for the current extraction to finish before closing.",
+                )
+                event.ignore()
+                return
+            self.save_settings()
+            event.accept()
 
         def open_review(self) -> None:
             if not self.last_db or self.last_run_id is None:

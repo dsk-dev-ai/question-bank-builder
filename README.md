@@ -17,6 +17,7 @@ present but has not yet been packaged for Windows or Linux.
 - Custom YAML subject profiles with topic rules, exclusions, and fallback topics.
 - Subject and topic selection in the desktop UI and CLI.
 - Review/edit screen with search, topic filters, low-confidence and unreviewed filters.
+- Saved window state, last-used extraction settings, and a recent-PDF menu.
 - SQLite project database with per-page provenance and review status.
 - Topic-wise TXT, JSONL, CSV, and HTML exports.
 - CLI extraction, profile discovery, re-export, and run summary.
@@ -25,7 +26,7 @@ present but has not yet been packaged for Windows or Linux.
 ## What is next
 
 - Portable Windows and Linux packages with bundled OCR/PDF tools.
-- Saved settings, recent projects, and resume/checkpoint support.
+- Project resume/checkpoint support for interrupted large PDFs.
 - More ready-made profiles (grammar, reasoning, general knowledge).
 - Optional pypdfium2 backend to reduce external system dependencies.
 - Static download site and GitHub Releases automation.
@@ -151,6 +152,10 @@ After extraction, open **Review questions** to:
 - Re-export TXT, JSONL, CSV, and HTML immediately after saving.
 
 Review status is stored in `project.sqlite` and included in JSONL/CSV exports.
+
+The app restores the last PDF, output folder, subject, topics, OCR mode, page
+range, window size, and recent PDFs on the next launch. Use the **Recent…**
+button next to the PDF field to reopen a previous file.
 
 ## Tests
 
