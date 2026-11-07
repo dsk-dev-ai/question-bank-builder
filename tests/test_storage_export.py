@@ -124,3 +124,38 @@ def test_database_migrates_existing_questions_table(tmp_path):
             for row in database.conn.execute("PRAGMA table_info(questions)").fetchall()
         }
     assert {"reviewed", "reviewed_at"} <= columns
+
+
+
+def test_reviewed_only_export_and_delete(tmp_path):
+    db_path = tmp_path / "project.sqlite"
+    output = tmp_path / "reviewed"
+    with Database(db_path) as database:
+        run_id = database.create_run("sample.pdf", "maths")
+        database.add_question(run_id, make_question("पहिला प्रश्न किती?", "a"))
+        database.add_question(run_id, make_question("दुसरा प्रश्न किती?", "b"))
+        first = next(database.iter_questions(run_id))
+        database.update_question(
+            first["id"],
+            topic=first["topic"],
+            question=first["question"],
+            options=first["options"],
+            answer=first["answer"],
+            reviewed=True,
+        )
+        assert len(list(database.iter_questions(run_id, reviewed_only=True))) == 1
+        export_all(database, run_id, output, ["वेग, वेळ व अंतर"], reviewed_only=True)
+
+        second = list(database.iter_questions(run_id))[-1]
+        assert database.delete_question(second["id"])
+        database.refresh_run_counts(run_id)
+        run = database.get_run(run_id)
+        assert run["question_count"] == 1
+        assert database.review_counts(run_id) == {"total": 1, "reviewed": 1, "pending": 0}
+
+    rows = [
+        json.loads(line)
+        for line in (output / "questions.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(rows) == 1
+    assert rows[0]["reviewed"] is True

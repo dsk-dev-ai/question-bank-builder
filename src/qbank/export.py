@@ -40,8 +40,10 @@ def export_txt(
     run_id: int,
     path: Path,
     topic_order: list[str],
+    *,
+    reviewed_only: bool = False,
 ) -> int:
-    questions = list(database.iter_questions(run_id))
+    questions = list(database.iter_questions(run_id, reviewed_only=reviewed_only))
     lines: list[str] = []
     count = 0
     for topic in _ordered_topics(questions, topic_order):
@@ -62,10 +64,16 @@ def export_txt(
     return count
 
 
-def export_jsonl(database: Database, run_id: int, path: Path) -> int:
+def export_jsonl(
+    database: Database,
+    run_id: int,
+    path: Path,
+    *,
+    reviewed_only: bool = False,
+) -> int:
     count = 0
     with path.open("w", encoding="utf-8") as handle:
-        for item in database.iter_questions(run_id):
+        for item in database.iter_questions(run_id, reviewed_only=reviewed_only):
             payload = {
                 "page_no": item["page_no"],
                 "topic": item["topic"],
@@ -82,7 +90,13 @@ def export_jsonl(database: Database, run_id: int, path: Path) -> int:
     return count
 
 
-def export_csv(database: Database, run_id: int, path: Path) -> int:
+def export_csv(
+    database: Database,
+    run_id: int,
+    path: Path,
+    *,
+    reviewed_only: bool = False,
+) -> int:
     fields = [
         "page_no",
         "topic",
@@ -99,7 +113,7 @@ def export_csv(database: Database, run_id: int, path: Path) -> int:
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
-        for item in database.iter_questions(run_id):
+        for item in database.iter_questions(run_id, reviewed_only=reviewed_only):
             options = item["options"] + [""] * (4 - len(item["options"]))
             writer.writerow(
                 {
@@ -126,8 +140,9 @@ def export_html(
     topic_order: list[str],
     *,
     title: str = "Question Bank",
+    reviewed_only: bool = False,
 ) -> int:
-    questions = list(database.iter_questions(run_id))
+    questions = list(database.iter_questions(run_id, reviewed_only=reviewed_only))
     parts = [
         "<!doctype html>",
         '<html lang="mr"><head><meta charset="utf-8">',
@@ -173,16 +188,30 @@ def export_all(
     topic_order: list[str],
     *,
     title: str = "Question Bank",
+    reviewed_only: bool = False,
 ) -> dict[str, str]:
     output_dir.mkdir(parents=True, exist_ok=True)
     txt = output_dir / "questions_topicwise.txt"
     jsonl = output_dir / "questions.jsonl"
     csv_path = output_dir / "questions.csv"
     html_path = output_dir / "questions.html"
-    export_txt(database, run_id, txt, topic_order)
-    export_jsonl(database, run_id, jsonl)
-    export_csv(database, run_id, csv_path)
-    export_html(database, run_id, html_path, topic_order, title=title)
+    export_txt(
+        database,
+        run_id,
+        txt,
+        topic_order,
+        reviewed_only=reviewed_only,
+    )
+    export_jsonl(database, run_id, jsonl, reviewed_only=reviewed_only)
+    export_csv(database, run_id, csv_path, reviewed_only=reviewed_only)
+    export_html(
+        database,
+        run_id,
+        html_path,
+        topic_order,
+        title=title,
+        reviewed_only=reviewed_only,
+    )
     return {
         "txt": str(txt),
         "jsonl": str(jsonl),

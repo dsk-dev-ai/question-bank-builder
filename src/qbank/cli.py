@@ -71,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--run", type=int, help="Run ID (default: latest).")
     export.add_argument("--profile", help="Profile used for section ordering.")
     export.add_argument("--title", default="Question Bank")
+    export.add_argument(
+        "--reviewed-only",
+        action="store_true",
+        help="Export only questions marked reviewed.",
+    )
 
     summary = sub.add_parser("summary", help="Show a run summary.")
     summary.add_argument("--db", type=Path, required=True)
@@ -190,8 +195,16 @@ def command_export(args: argparse.Namespace) -> int:
             args.out,
             topic_order,
             title=args.title,
+            reviewed_only=args.reviewed_only,
         )
-    print(f"Exported run {run['id']} ({run['question_count']} questions):")
+        if args.reviewed_only:
+            review = database.review_counts(int(run["id"]))
+            count = review["reviewed"]
+            count_label = f"{count} reviewed question{'' if count == 1 else 's'}"
+        else:
+            count = int(run["question_count"])
+            count_label = f"{count} question{'' if count == 1 else 's'}"
+    print(f"Exported run {run['id']} ({count_label}):")
     for kind, path in outputs.items():
         print(f"  {kind}: {path}")
     return 0

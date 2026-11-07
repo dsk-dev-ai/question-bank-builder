@@ -96,6 +96,9 @@ def main(pdf: str | Path | None = None) -> int:
             self.loading = False
             self.dirty = False
             self._build()
+            self.reviewed_only_check.setChecked(
+                bool(self.settings.value("review/export_reviewed_only", False, type=bool))
+            )
             self._populate_topics()
             self.reload_items()
 
@@ -115,6 +118,8 @@ def main(pdf: str | Path | None = None) -> int:
             filters.addWidget(self.unreviewed_check)
             self.count_label = QLabel()
             filters.addWidget(self.count_label)
+            self.review_progress_label = QLabel()
+            filters.addWidget(self.review_progress_label)
             layout.addLayout(filters)
 
             splitter = QSplitter(Qt.Horizontal)
@@ -145,18 +150,25 @@ def main(pdf: str | Path | None = None) -> int:
 
             self.reviewed_check = QCheckBox("Reviewed")
             editor_layout.addWidget(self.reviewed_check)
+            self.reviewed_only_check = QCheckBox("Export reviewed only")
+            self.reviewed_only_check.setToolTip(
+                "When enabled, saved exports include only questions marked reviewed."
+            )
+            editor_layout.addWidget(self.reviewed_only_check)
             editor_layout.addStretch(1)
 
             actions = QHBoxLayout()
             self.previous_button = QPushButton("Previous")
             self.next_button = QPushButton("Next")
             self.mark_button = QPushButton("Mark reviewed")
+            self.delete_button = QPushButton("Delete")
             self.save_button = QPushButton("Save and re-export")
             close_button = QPushButton("Close")
             actions.addWidget(self.previous_button)
             actions.addWidget(self.next_button)
             actions.addStretch(1)
             actions.addWidget(self.mark_button)
+            actions.addWidget(self.delete_button)
             actions.addWidget(self.save_button)
             actions.addWidget(close_button)
             editor_layout.addLayout(actions)
@@ -177,6 +189,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.previous_button.clicked.connect(lambda: self._select_offset(-1))
             self.next_button.clicked.connect(lambda: self._select_offset(1))
             self.mark_button.clicked.connect(self.mark_reviewed)
+            self.delete_button.clicked.connect(self.delete_current)
             self.save_button.clicked.connect(self.save_and_export)
             close_button.clicked.connect(self.close)
             self.question_edit.textChanged.connect(self._mark_dirty)
@@ -261,6 +274,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.loading = False
 
             self.count_label.setText(f"{self.question_list.count()} / {len(rows)} shown")
+            self.update_review_progress()
             if self.question_list.count() == 0:
                 self.clear_editor()
                 self.status.setText("No questions match the current filters.")
@@ -359,6 +373,7 @@ def main(pdf: str | Path | None = None) -> int:
             )
             self.dirty = False
             self.refresh_list_item(self.current_id)
+            self.update_review_progress()
             exported = True
             if reexport:
                 exported = self.export_changes()
@@ -384,6 +399,7 @@ def main(pdf: str | Path | None = None) -> int:
                     self.db_path.parent,
                     self.topic_order,
                     title=self.source_stem.replace("_", " "),
+                    reviewed_only=self.reviewed_only_check.isChecked(),
                 )
             except Exception as exc:
                 message = f"Changes were saved, but re-export failed: {exc}"
@@ -391,6 +407,43 @@ def main(pdf: str | Path | None = None) -> int:
                 QMessageBox.warning(self, "Export failed", message)
                 return False
             return True
+
+        def update_review_progress(self) -> None:
+            counts = self.database.review_counts(self.run_id)
+            self.review_progress_label.setText(
+                f"Reviewed {counts['reviewed']} / {counts['total']}"
+            )
+
+        def delete_current(self) -> None:
+            if self.current_id is None:
+                return
+            snippet = self.question_edit.toPlainText().strip().replace("\n", " ")[:100]
+            answer = QMessageBox.question(
+                self,
+                "Delete question",
+                f"Delete this question permanently?\n\n{snippet}",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            row = self.question_list.currentRow()
+            question_id = self.current_id
+            self.database.delete_question(question_id)
+            self.database.refresh_run_counts(self.run_id)
+            self.items_by_id.pop(question_id, None)
+            self.current_id = None
+            self.dirty = False
+            exported = self.export_changes()
+            self.reload_items()
+            if self.question_list.count():
+                self.question_list.setCurrentRow(
+                    min(max(row, 0), self.question_list.count() - 1)
+                )
+            if exported:
+                self.status.setText("Question deleted and exports updated.")
+            else:
+                self.status.setText("Question deleted, but re-export failed.")
 
         def save_and_export(self) -> None:
             self.save_current(show_message=True, reexport=True)
@@ -415,6 +468,10 @@ def main(pdf: str | Path | None = None) -> int:
                         event.ignore()
                         return
             self.settings.setValue("review/geometry", self.saveGeometry())
+            self.settings.setValue(
+                "review/export_reviewed_only",
+                self.reviewed_only_check.isChecked(),
+            )
             self.settings.sync()
             self.database.close()
             event.accept()

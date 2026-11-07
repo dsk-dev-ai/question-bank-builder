@@ -86,6 +86,9 @@ qbank profiles
 # Re-export an existing database
 qbank export --db output/project.sqlite -o output/export
 
+# Export only questions marked reviewed in the desktop review screen
+qbank export --db output/project.sqlite -o output/export --reviewed-only
+
 # Show the latest run
 qbank summary --db output/project.sqlite
 ```
@@ -148,7 +151,8 @@ After extraction, open **Review questions** to:
 
 - Filter by topic, confidence, review status, or text search.
 - Correct the topic, question, options, or answer.
-- Mark questions reviewed and save changes.
+- Mark questions reviewed, delete bad extractions, and track review progress.
+- Export only reviewed questions when you are ready to publish.
 - Re-export TXT, JSONL, CSV, and HTML immediately after saving.
 
 Review status is stored in `project.sqlite` and included in JSONL/CSV exports.

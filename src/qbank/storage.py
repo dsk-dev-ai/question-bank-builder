@@ -172,11 +172,17 @@ class Database:
         row = self.conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         return dict(row) if row else None
 
-    def iter_questions(self, run_id: int) -> Iterator[dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT * FROM questions WHERE run_id = ? ORDER BY topic, id",
-            (run_id,),
-        )
+    def iter_questions(
+        self,
+        run_id: int,
+        *,
+        reviewed_only: bool = False,
+    ) -> Iterator[dict[str, Any]]:
+        sql = "SELECT * FROM questions WHERE run_id = ?"
+        if reviewed_only:
+            sql += " AND reviewed = 1"
+        sql += " ORDER BY topic, id"
+        rows = self.conn.execute(sql, (run_id,))
         for row in rows:
             item = dict(row)
             item["options"] = json.loads(item.pop("options_json"))
@@ -238,6 +244,22 @@ class Database:
                     question_id,
                 ),
             )
+        self.conn.commit()
+
+    def delete_question(self, question_id: int) -> bool:
+        cursor = self.conn.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def refresh_run_counts(self, run_id: int) -> None:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS count FROM questions WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()
+        self.conn.execute(
+            "UPDATE runs SET question_count = ? WHERE id = ?",
+            (int(row["count"]), run_id),
+        )
         self.conn.commit()
 
     def review_counts(self, run_id: int) -> dict[str, int]:
