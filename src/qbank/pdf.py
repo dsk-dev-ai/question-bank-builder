@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -20,23 +22,243 @@ class PDFToolError(RuntimeError):
     pass
 
 
-def _require_tool(name: str) -> str:
+def _tool_dirs() -> list[Path]:
+    if getattr(sys, "frozen", False):
+        roots = [Path(sys.executable).resolve().parent]
+    else:
+        roots = [Path(__file__).resolve().parents[2]]
+    candidates: list[Path] = []
+    for root in roots:
+        candidates.extend(
+            [
+                root,
+                root / "bin",
+                root / "tools",
+                root / "tools" / "bin",
+                root / "poppler" / "bin",
+                root / "poppler" / "Library" / "bin",
+                root / "Poppler" / "Library" / "bin",
+                root / "tesseract",
+                root / "tesseract" / "bin",
+                root / "Tesseract-OCR",
+            ]
+        )
+    seen: set[Path] = set()
+    result: list[Path] = []
+    for directory in candidates:
+        resolved = directory.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            result.append(resolved)
+    return result
+
+
+def _tool_names(name: str) -> list[str]:
+    names = [name]
+    if os.name == "nt" and not name.lower().endswith(".exe"):
+        names.append(f"{name}.exe")
+    return names
+
+
+def _find_tool(name: str) -> str | None:
     path = shutil.which(name)
+    if path:
+        return path
+    for directory in _tool_dirs():
+        for candidate_name in _tool_names(name):
+            candidate = directory / candidate_name
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _pdfium_available() -> bool:
+    try:
+        import pypdfium2  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _pdfium_module():
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:
+        raise PDFToolError(
+            "The PDFium backend needs the pypdfium2 package. "
+            "Install it with: pip install 'qbank-desktop[pdfium]'"
+        ) from exc
+    return pdfium
+
+
+def _backend_request() -> str:
+    requested = os.environ.get("QBANK_PDF_BACKEND", "auto").strip().lower()
+    if requested not in {"auto", "poppler", "pdfium"}:
+        logger.warning(
+            "Unknown QBANK_PDF_BACKEND=%r; using automatic backend selection.",
+            requested,
+        )
+        return "auto"
+    return requested
+
+
+def _text_backend() -> str:
+    requested = _backend_request()
+    if requested == "pdfium":
+        _pdfium_module()
+        return "pdfium"
+    if requested == "poppler":
+        return "poppler"
+    if _find_tool("pdfinfo") and _find_tool("pdftotext"):
+        return "poppler"
+    if _pdfium_available():
+        return "pdfium"
+    return "poppler"
+
+
+def _render_backend() -> str:
+    requested = _backend_request()
+    if requested == "pdfium":
+        _pdfium_module()
+        return "pdfium"
+    if requested == "poppler":
+        return "poppler"
+    if _find_tool("pdftoppm"):
+        return "poppler"
+    if _pdfium_available():
+        return "pdfium"
+    return "poppler"
+
+
+def missing_tools(ocr_mode: str = "auto") -> list[str]:
+    required: list[str] = []
+    try:
+        text_backend = _text_backend()
+    except PDFToolError:
+        return ["pypdfium2"]
+    if text_backend == "poppler":
+        required.extend(["pdfinfo", "pdftotext"])
+    if ocr_mode == "always":
+        try:
+            render_backend = _render_backend()
+        except PDFToolError:
+            required.append("pypdfium2")
+        else:
+            if render_backend == "poppler":
+                required.append("pdftoppm")
+        required.append("tesseract")
+    return [name for name in required if not _find_tool(name)]
+
+
+def _tool_env() -> dict[str, str]:
+    env = os.environ.copy()
+    directories = [str(directory) for directory in _tool_dirs() if directory.exists()]
+    if directories:
+        env["PATH"] = os.pathsep.join(directories + [env.get("PATH", "")])
+        library_key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+        if os.name != "nt":
+            env[library_key] = os.pathsep.join(directories + [env.get(library_key, "")])
+    if "TESSDATA_PREFIX" not in env:
+        for directory in _tool_dirs():
+            candidate = directory / "tessdata"
+            if candidate.is_dir():
+                env["TESSDATA_PREFIX"] = str(candidate)
+                return env
+    return env
+
+
+def _require_tool(name: str) -> str:
+    path = _find_tool(name)
     if not path:
         raise PDFToolError(
-            f"Required tool '{name}' was not found on PATH. "
-            "Install Poppler and Tesseract before running OCR."
+            f"Required tool '{name}' was not found on PATH or next to the app. "
+            "Install Poppler and Tesseract (with mar and eng data), or place "
+            "their binaries in the application folder."
         )
     return path
 
 
+def _pdfium_page_count(pdf_path: Path) -> int:
+    pdfium = _pdfium_module()
+    try:
+        document = pdfium.PdfDocument(str(pdf_path))
+    except Exception as exc:
+        raise PDFToolError(f"PDFium could not open {pdf_path}: {exc}") from exc
+    try:
+        return len(document)
+    finally:
+        document.close()
+
+
+def _pdfium_text_pages(pdf_path: Path) -> list[str]:
+    pdfium = _pdfium_module()
+    try:
+        document = pdfium.PdfDocument(str(pdf_path))
+    except Exception as exc:
+        raise PDFToolError(f"PDFium could not open {pdf_path}: {exc}") from exc
+    pages: list[str] = []
+    try:
+        for index in range(len(document)):
+            page = document[index]
+            try:
+                text_page = page.get_textpage()
+                try:
+                    pages.append(text_page.get_text_range())
+                finally:
+                    text_page.close()
+            finally:
+                page.close()
+    finally:
+        document.close()
+    return pages
+
+
+def _pdfium_render_page_png(
+    pdf_path: Path,
+    page_no: int,
+    dpi: int,
+    tmpdir: Path,
+) -> Path:
+    pdfium = _pdfium_module()
+    output = tmpdir / f"page_{page_no:06d}.png"
+    try:
+        document = pdfium.PdfDocument(str(pdf_path))
+    except Exception as exc:
+        raise PDFToolError(f"PDFium could not open {pdf_path}: {exc}") from exc
+    try:
+        page = document[page_no - 1]
+        try:
+            bitmap = page.render(scale=dpi / 72)
+            try:
+                try:
+                    image = bitmap.to_pil().convert("L")
+                except ImportError as exc:
+                    raise PDFToolError(
+                        "PDFium rendering needs Pillow. "
+                        "Install it with: pip install 'qbank-desktop[pdfium]'"
+                    ) from exc
+                image.save(output, format="PNG")
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+    finally:
+        document.close()
+    if not output.exists():
+        raise PDFToolError(f"PDFium did not create an image for page {page_no}")
+    return output
+
+
 def page_count(pdf_path: Path) -> int:
+    if _text_backend() == "pdfium":
+        return _pdfium_page_count(pdf_path)
     info = _require_tool("pdfinfo")
     result = subprocess.run(
         [info, str(pdf_path)],
         capture_output=True,
         text=True,
         check=False,
+        env=_tool_env(),
     )
     if result.returncode != 0:
         raise PDFToolError(result.stderr.strip() or f"pdfinfo failed for {pdf_path}")
@@ -47,12 +269,15 @@ def page_count(pdf_path: Path) -> int:
 
 
 def extract_text_pages(pdf_path: Path) -> list[str]:
+    if _text_backend() == "pdfium":
+        return _pdfium_text_pages(pdf_path)
     pdftotext = _require_tool("pdftotext")
     result = subprocess.run(
         [pdftotext, "-layout", "-enc", "UTF-8", str(pdf_path), "-"],
         capture_output=True,
         text=True,
         check=False,
+        env=_tool_env(),
     )
     if result.returncode != 0:
         raise PDFToolError(result.stderr.strip() or f"pdftotext failed for {pdf_path}")
@@ -63,6 +288,8 @@ def extract_text_pages(pdf_path: Path) -> list[str]:
 
 
 def render_page_png(pdf_path: Path, page_no: int, dpi: int, tmpdir: Path) -> Path:
+    if _render_backend() == "pdfium":
+        return _pdfium_render_page_png(pdf_path, page_no, dpi, tmpdir)
     pdftoppm = _require_tool("pdftoppm")
     stem = tmpdir / f"page_{page_no:06d}"
     result = subprocess.run(
@@ -83,6 +310,7 @@ def render_page_png(pdf_path: Path, page_no: int, dpi: int, tmpdir: Path) -> Pat
         capture_output=True,
         text=True,
         check=False,
+        env=_tool_env(),
     )
     if result.returncode != 0:
         raise PDFToolError(result.stderr.strip() or f"pdftoppm failed for page {page_no}")
@@ -109,6 +337,7 @@ def ocr_page(pdf_path: Path, page_no: int, config: OCRConfig, tmpdir: Path) -> s
             capture_output=True,
             text=True,
             check=False,
+            env=_tool_env(),
         )
         if result.returncode != 0:
             raise PDFToolError(result.stderr.strip() or f"tesseract failed for page {page_no}")
@@ -142,6 +371,7 @@ def extract_pages(
 
     if ocr_targets and config.mode != "never":
         workers = max(1, min(config.workers, len(ocr_targets)))
+        progress_step = max(1, len(ocr_targets) // 100)
         with tempfile.TemporaryDirectory(prefix="qbank_ocr_") as tmp:
             tmpdir = Path(tmp)
             with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -163,11 +393,17 @@ def extract_pages(
                         ):
                             current.text = ocr_text
                             current.source = "ocr"
-                    if progress:
+                    if progress and (
+                        completed == 1
+                        or completed == len(ocr_targets)
+                        or completed % progress_step == 0
+                    ):
                         progress(completed, len(ocr_targets), page_no, pages[page_no].source)
 
     result = [pages[page_no] for page_no in sorted(pages)]
-    if progress:
+    if progress and result:
+        progress_step = max(1, len(result) // 100)
         for index, page in enumerate(result, start=1):
-            progress(index, len(result), page.page_no, page.source)
+            if index == 1 or index == len(result) or index % progress_step == 0:
+                progress(index, len(result), page.page_no, page.source)
     return result

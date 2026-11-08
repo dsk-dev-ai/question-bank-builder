@@ -5,19 +5,23 @@ These are starting points, not finished installers. Verify on clean machines.
 ## Windows
 
 1. Install Python 3.11/3.12 for the build machine.
-2. Create a venv and install `.[desktop,dev]`.
-3. Install Poppler for Windows and Tesseract with `mar` and `eng` data.
-4. Build with PyInstaller:
+2. Create a venv and install `.[desktop,dev,pdfium]`.
+3. Install Tesseract with `mar` and `eng` data. Poppler is optional.
+4. Build with the packaging launcher:
 
 ```powershell
-pyinstaller --noconfirm --windowed --name "QuestionBankBuilder" `
-  --add-data "configs;configs" `
-  --collect-all PySide6 `
-  src/qbank/desktop/app.py
+powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 ```
 
-5. Bundle `tesseract.exe`, `tessdata`, and Poppler binaries next to the app, or
-   switch the engine to `pypdfium2` plus a packaged OCR runtime.
+The launcher uses absolute imports and `--collect-all qbank`, so the YAML
+profiles and desktop modules are included in the one-folder build. The
+`pdfium` extra is also collected, so Poppler is optional for text extraction
+and page rendering.
+
+5. Bundle `tesseract.exe` and its `tessdata` directory next to the app. Poppler
+   binaries are optional because PDFium is included; add them if you prefer the
+   Poppler text/layout backend. The app searches the application folder as
+   described below.
 6. Wrap the one-folder build with Inno Setup or NSIS and code-sign it.
 
 ## Linux
@@ -26,9 +30,22 @@ pyinstaller --noconfirm --windowed --name "QuestionBankBuilder" `
 bash scripts/build_linux.sh
 ```
 
-The current engine expects `pdftotext`, `pdfinfo`, `pdftoppm`, and `tesseract`
-on `PATH`. For a self-contained package, bundle those tools and adjust
-`qbank/pdf.py` to resolve them from the application directory.
+The engine looks for `pdftotext`, `pdfinfo`, `pdftoppm`, and `tesseract` on
+`PATH`, then beside the application executable. You can place them in any of
+these folders in the one-folder build:
+
+- the application root
+- `bin/`, `tools/`, or `tools/bin/`
+- `poppler/bin/`, `poppler/Library/bin/`, or `Poppler/Library/bin/`
+- `tesseract/`, `tesseract/bin/`, or `Tesseract-OCR/`
+
+Put Tesseract language data in a `tessdata/` directory under any of those
+locations. Bundled folders are added to `PATH` (and the platform library path)
+for PDF subprocesses, and `TESSDATA_PREFIX` is set automatically when a bundled
+`tessdata/` directory is found.
+
+`scripts/build_linux.sh` builds a one-folder bundle with the same launcher.
+It bundles PDFium but does not bundle Poppler or Tesseract yet.
 
 ## Before release
 

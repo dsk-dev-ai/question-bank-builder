@@ -11,6 +11,7 @@ from . import __version__
 from .classification import discover_profiles, load_profile
 from .config import PipelineConfig
 from .export import export_all
+from .pdf import missing_tools
 from .pipeline import run_pipeline
 from .storage import Database
 
@@ -126,6 +127,13 @@ def _config_from_args(args: argparse.Namespace) -> PipelineConfig:
 
 def command_extract(args: argparse.Namespace) -> int:
     config = _config_from_args(args)
+    missing = missing_tools(config.ocr.mode)
+    if missing:
+        raise RuntimeError(
+            "Missing required tools: "
+            + ", ".join(missing)
+            + ". Install Poppler and Tesseract (with mar and eng data)."
+        )
     result = run_pipeline(args.pdf, config, db_path=args.db)
     if args.json:
         print(json.dumps(result.__dict__, ensure_ascii=False, indent=2))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qbank-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline desktop question-bank builder for PDFs"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,7 +13,7 @@ dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
 desktop = ["PySide6-Essentials>=6.6"]
-pdfium = ["pypdfium2>=4.30"]
+pdfium = ["pypdfium2>=4.30", "Pillow>=10"]
 dev = ["pytest>=8.0", "ruff>=0.5"]
 
 [project.scripts]

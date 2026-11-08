@@ -92,6 +92,7 @@ def run_pipeline(
         skipped_blocks = 0
         duplicate_count = 0
         ocr_pages = 0
+        progress_step = max(1, len(pages) // 100)
 
         for index, page in enumerate(pages, start=1):
             if page.source == "ocr":
@@ -148,7 +149,11 @@ def run_pipeline(
 
             if index % 10 == 0:
                 database.commit()
-            if progress:
+            if progress and (
+                index == 1
+                or index == len(pages)
+                or index % progress_step == 0
+            ):
                 progress(
                     "parse",
                     index,
