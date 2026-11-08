@@ -15,6 +15,7 @@ python -m PyInstaller --noconfirm --clean --windowed `
   --paths src `
   --collect-all qbank `
   --collect-all pypdfium2 `
+  --icon "packaging\windows\question-bank-builder.ico" `
   packaging\launcher.py
 
 Write-Host @"

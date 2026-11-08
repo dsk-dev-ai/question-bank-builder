@@ -5,8 +5,8 @@ reviewable question data. The download website only distributes installers; PDFs
 never leave the user's computer.
 
 Status: **early alpha**. The extraction engine, CLI, and desktop review flow
-work. One-folder PyInstaller builds can be produced for Windows and Linux; signed
-installers and fully self-contained OCR bundles are still pending.
+work. Linux `.deb` packaging and the Windows Inno Setup installer pipeline are
+in place; code signing is still pending.
 
 ## What works now
 
@@ -206,13 +206,15 @@ does not need to process files; it only links to signed installers.
 Current targets:
 
 - Windows: `scripts/build_windows.ps1` produces a one-folder PyInstaller bundle;
-  wrap it with Inno Setup or NSIS and code-sign it for release.
+  `packaging/windows/question-bank-builder.iss` builds an Inno Setup installer.
+  The package is not code-signed yet.
 - Linux: `scripts/build_deb.sh` produces a Debian package. AppImage packaging is
   still pending.
 
 The bundle includes PDFium through the `pdfium` extra, so Poppler is optional.
-Tesseract is still an external dependency for OCR; see `packaging/README.md`
-for the folders where bundled tools and `tessdata` are discovered.
+The Windows installer bundles Tesseract with English and Marathi data. Linux
+packages use the system Tesseract. See `packaging/README.md` for the folders
+where bundled tools and `tessdata` are discovered.
 
 Licensing must be reviewed before closed-source distribution:
 
