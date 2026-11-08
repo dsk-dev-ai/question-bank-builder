@@ -1,0 +1,14 @@
+This package is an early alpha build by dsk-dev-ai.
+
+Bundled third-party components retain their own licenses:
+- Python (PSF License)
+- Qt and PySide6 (LGPL-3.0)
+- PDFium (BSD-3-Clause)
+- pypdfium2 (Apache-2.0 / BSD-3-Clause)
+- Pillow (MIT-CMU)
+- PyYAML (MIT)
+
+Tesseract is not bundled by this package. If installed, it is
+distributed under the Apache-2.0 license by its respective authors.
+
+See the upstream projects for complete license texts.

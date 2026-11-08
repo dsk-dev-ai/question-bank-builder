@@ -24,6 +24,7 @@ installers and fully self-contained OCR bundles are still pending.
 - Topic-wise TXT, JSONL, CSV, and HTML exports.
 - CLI extraction, profile discovery, re-export, and run summary.
 - PySide6 desktop window with extraction and review.
+- Linux `.deb` package with bundled Python, Qt, and PDFium.
 
 ## What is next
 
@@ -206,8 +207,8 @@ Current targets:
 
 - Windows: `scripts/build_windows.ps1` produces a one-folder PyInstaller bundle;
   wrap it with Inno Setup or NSIS and code-sign it for release.
-- Linux: `scripts/build_linux.sh` produces a one-folder bundle; `.deb` and
-  AppImage packaging are still pending.
+- Linux: `scripts/build_deb.sh` produces a Debian package. AppImage packaging is
+  still pending.
 
 The bundle includes PDFium through the `pdfium` extra, so Poppler is optional.
 Tesseract is still an external dependency for OCR; see `packaging/README.md`

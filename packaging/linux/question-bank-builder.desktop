@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Question Bank Builder
+GenericName=Question Bank Builder
+Comment=Extract, review, and export question banks from PDFs offline
+Exec=question-bank-builder %f
+Icon=question-bank-builder
+Terminal=false
+Categories=Education;
+MimeType=application/pdf;
+StartupNotify=true
+StartupWMClass=QuestionBankBuilder

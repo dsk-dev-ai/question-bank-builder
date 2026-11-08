@@ -1,0 +1,5 @@
+question-bank-builder (0.3.0) unstable; urgency=medium
+
+  * Initial Linux .deb package with a PyInstaller bundle and PDFium fallback.
+
+ -- dsk-dev-ai <dsk-dev-ai@users.noreply.github.com>  Sun, 08 Nov 2026 00:00:00 +0000
