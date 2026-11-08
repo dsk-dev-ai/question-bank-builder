@@ -44,6 +44,7 @@ def main(pdf: str | Path | None = None) -> int:
     from ..classification import discover_profiles, load_profile, user_profile_dir
     from ..config import OCRConfig, PipelineConfig
     from ..export import export_all
+    from ..pdf import missing_tools
     from ..pipeline import run_pipeline
     from ..profile_writer import slugify, write_keyword_profile
     from ..storage import Database
@@ -788,6 +789,17 @@ def main(pdf: str | Path | None = None) -> int:
             if not source.exists() or source.suffix.lower() != ".pdf":
                 QMessageBox.warning(self, "PDF required", "Choose a valid PDF file first.")
                 return
+            missing = missing_tools(str(self.ocr_combo.currentData()))
+            if missing:
+                QMessageBox.critical(
+                    self,
+                    "Missing PDF tools",
+                    "Required tools were not found: "
+                    + ", ".join(missing)
+                    + "\n\nInstall Poppler and Tesseract (with mar and eng data), "
+                    "or place their binaries in the application folder.",
+                )
+                return
             output = Path(self.output_edit.text().strip() or source.parent / f"{source.stem}_output")
             topics = None
             if not self.all_topics_check.isChecked():
@@ -821,7 +833,14 @@ def main(pdf: str | Path | None = None) -> int:
             self.worker.progress.connect(self.on_progress)
             self.worker.completed.connect(self.on_completed)
             self.worker.failed.connect(self.on_failed)
+            self.worker.finished.connect(self.on_worker_finished)
             self.worker.start()
+
+        def on_worker_finished(self) -> None:
+            worker = self.worker
+            self.worker = None
+            if worker is not None:
+                worker.deleteLater()
 
         def on_progress(self, stage: str, current: int, total: int, message: str) -> None:
             percent = int(current * 100 / total) if total else 0

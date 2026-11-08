@@ -4,12 +4,13 @@ Offline desktop tool for turning large PDF question banks into clean, topic-wise
 reviewable question data. The download website only distributes installers; PDFs
 never leave the user's computer.
 
-Status: **early alpha**. The extraction engine and CLI work. The desktop shell is
-present but has not yet been packaged for Windows or Linux.
+Status: **early alpha**. The extraction engine, CLI, and desktop review flow
+work. One-folder PyInstaller builds can be produced for Windows and Linux; signed
+installers and fully self-contained OCR bundles are still pending.
 
 ## What works now
 
-- PDF text extraction with Poppler.
+- PDF text extraction with Poppler, with a PDFium fallback.
 - Automatic OCR fallback with Tesseract (`mar+eng`).
 - Question and option parsing for common exam-PDF layouts.
 - Marathi/English OCR cleanup and false-positive filters.
@@ -26,17 +27,16 @@ present but has not yet been packaged for Windows or Linux.
 
 ## What is next
 
-- Portable Windows and Linux packages with bundled OCR/PDF tools.
+- Signed Windows/Linux installers and fully bundled OCR tools.
 - Project resume/checkpoint support for interrupted large PDFs.
 - More ready-made profiles (grammar, reasoning, general knowledge).
-- Optional pypdfium2 backend to reduce external system dependencies.
 - Static download site and GitHub Releases automation.
 
 ## Requirements
 
 - Python 3.10+
-- Poppler: `pdftotext`, `pdfinfo`, `pdftoppm`
-- Tesseract OCR with Marathi data
+- Poppler (`pdftotext`, `pdfinfo`, `pdftoppm`) **or** the optional PDFium extra
+- Tesseract OCR with Marathi data (for scanned pages and `--ocr-mode always`)
 
 Debian/Ubuntu:
 
@@ -50,7 +50,7 @@ sudo apt install poppler-utils tesseract-ocr tesseract-ocr-mar
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -U pip
-python -m pip install -e '.[dev]'
+python -m pip install -e '.[dev,pdfium]'
 ```
 
 On systems where `python3 -m pip` is unavailable, create the venv first and use
@@ -59,8 +59,13 @@ the venv's Python.
 Desktop UI dependencies:
 
 ```bash
-python -m pip install -e '.[desktop]'
+python -m pip install -e '.[desktop,pdfium]'
 ```
+
+`pdfium` adds `pypdfium2` and Pillow, so the app can extract text and render OCR
+pages without Poppler. When Poppler is available it is used first; otherwise the
+PDFium backend is selected automatically. Force a backend with
+`QBANK_PDF_BACKEND=poppler` or `QBANK_PDF_BACKEND=pdfium`.
 
 ## CLI
 
@@ -197,11 +202,16 @@ does not need to process files; it only links to signed installers.
 
 ## Packaging notes
 
-Planned targets:
+Current targets:
 
-- Windows: one-folder PyInstaller/Nuitka build + Inno Setup or NSIS installer.
-- Linux: `.deb` and AppImage with Poppler/Tesseract dependencies documented or
-  bundled.
+- Windows: `scripts/build_windows.ps1` produces a one-folder PyInstaller bundle;
+  wrap it with Inno Setup or NSIS and code-sign it for release.
+- Linux: `scripts/build_linux.sh` produces a one-folder bundle; `.deb` and
+  AppImage packaging are still pending.
+
+The bundle includes PDFium through the `pdfium` extra, so Poppler is optional.
+Tesseract is still an external dependency for OCR; see `packaging/README.md`
+for the folders where bundled tools and `tessdata` are discovered.
 
 Licensing must be reviewed before closed-source distribution:
 
@@ -209,8 +219,10 @@ Licensing must be reviewed before closed-source distribution:
 - Poppler is GPL.
 - Qt/PySide is LGPL.
 - Tesseract is Apache 2.0.
+- PDFium/pypdfium2 is BSD-3-Clause/Apache-2.0; Pillow is MIT-CMU.
 
-The current engine shells out to Poppler and Tesseract, which keeps the Python
+The current engine uses Poppler when present and falls back to PDFium for text
+and page rendering. OCR still shells out to Tesseract, which keeps the Python
 code simple and makes the eventual backend replaceable.
 
 ## Privacy
