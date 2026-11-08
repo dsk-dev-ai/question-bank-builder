@@ -26,9 +26,23 @@ and page rendering.
 
 ## Linux
 
+Build a one-folder bundle:
+
 ```bash
 bash scripts/build_linux.sh
 ```
+
+Build a Debian package (also runs the bundle build unless `--no-build` is used):
+
+```bash
+bash scripts/build_deb.sh
+```
+
+Output: `dist/question-bank-builder_<version>_<arch>.deb`. The package installs
+under `/opt/question-bank-builder`, adds `/usr/bin/question-bank-builder`, a
+desktop entry, and a scalable icon. It declares the Qt/X11 runtime libraries,
+recommends Tesseract for OCR, and suggests Poppler for the preferred text
+backend.
 
 The engine looks for `pdftotext`, `pdfinfo`, `pdftoppm`, and `tesseract` on
 `PATH`, then beside the application executable. You can place them in any of
