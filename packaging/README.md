@@ -1,28 +1,38 @@
 # Packaging
 
-These are starting points, not finished installers. Verify on clean machines.
+Packaging scripts and installer configuration. Verify installers on clean machines.
 
 ## Windows
 
-1. Install Python 3.11/3.12 for the build machine.
-2. Create a venv and install `.[desktop,dev,pdfium]`.
-3. Install Tesseract with `mar` and `eng` data. Poppler is optional.
-4. Build with the packaging launcher:
+The Windows installer is built with Inno Setup. The CI workflow
+`.github/workflows/windows-installer.yml` installs Python, Inno Setup, and
+Tesseract, builds the one-folder bundle, adds English and Marathi OCR data, and
+runs install/launch/uninstall smoke tests.
+
+Local build:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 ```
 
+Then install Inno Setup 6 and run:
+
+```powershell
+$version = & ".venv\Scripts\python.exe" -c "import qbank; print(qbank.__version__)"
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" packaging\windows\question-bank-builder.iss
+```
+
+Output: `dist\QuestionBankBuilder-<version>-Setup.exe`. The installer supports
+per-user or all-users installation, a desktop shortcut task, upgrade-in-place,
+silent install/uninstall, setup logging, and includes the application icon and
+EULA. It is currently unsigned; code-signing can be added through Inno Setup's
+`SignTool` directive when a certificate is available.
+
 The launcher uses absolute imports and `--collect-all qbank`, so the YAML
 profiles and desktop modules are included in the one-folder build. The
 `pdfium` extra is also collected, so Poppler is optional for text extraction
-and page rendering.
-
-5. Bundle `tesseract.exe` and its `tessdata` directory next to the app. Poppler
-   binaries are optional because PDFium is included; add them if you prefer the
-   Poppler text/layout backend. The app searches the application folder as
-   described below.
-6. Wrap the one-folder build with Inno Setup or NSIS and code-sign it.
+and page rendering. Tesseract is bundled by CI; Poppler binaries remain
+optional. The app searches the application folder as described below.
 
 ## Linux
 

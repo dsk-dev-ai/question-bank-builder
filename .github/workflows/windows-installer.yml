@@ -1,0 +1,102 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Install Tesseract
+        run: choco install tesseract --yes --no-progress
+
+      - name: Build application bundle
+        run: ./scripts/build_windows.ps1
+
+      - name: Bundle Tesseract and language data
+        run: |
+          $source = @(
+            "C:\Program Files\Tesseract-OCR",
+            "C:\Program Files (x86)\Tesseract-OCR"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $source) { throw "Tesseract installation was not found." }
+          $target = "dist\QuestionBankBuilder\Tesseract-OCR"
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          Copy-Item -Recurse -Force "$source\*" $target
+          $tessdata = Join-Path $target "tessdata"
+          New-Item -ItemType Directory -Force -Path $tessdata | Out-Null
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata" -OutFile (Join-Path $tessdata "eng.traineddata")
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/mar.traineddata" -OutFile (Join-Path $tessdata "mar.traineddata")
+
+      - name: Build installer
+        run: |
+          $version = & ".venv\Scripts\python.exe" -c "import qbank; print(qbank.__version__)"
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe was not found." }
+          & $iscc "/DMyAppVersion=$version" "packaging\windows\question-bank-builder.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
+          $installer = Get-ChildItem "dist\QuestionBankBuilder-*-Setup.exe" | Select-Object -First 1
+          $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLower()
+          "$hash  $($installer.Name)" | Set-Content "$($installer.FullName).sha256"
+
+      - name: Smoke test bundle
+        run: |
+          $exe = "dist\QuestionBankBuilder\QuestionBankBuilder.exe"
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) { throw "Bundled app exited during startup (code $($app.ExitCode))." }
+          Stop-Process -Id $app.Id -Force
+
+      - name: Smoke test installer
+        run: |
+          $installer = Get-ChildItem "dist\QuestionBankBuilder-*-Setup.exe" | Select-Object -First 1
+          $installDir = Join-Path $env:RUNNER_TEMP "QuestionBankBuilderTest"
+          $installArgs = @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/CURRENTUSER",
+            "/DIR=$installDir"
+          )
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList $installArgs -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer failed with exit code $($setup.ExitCode)." }
+          $exe = Join-Path $installDir "QuestionBankBuilder.exe"
+          if (-not (Test-Path $exe)) { throw "Installed executable was not found." }
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) { throw "Installed app exited during startup (code $($app.ExitCode))." }
+          Stop-Process -Id $app.Id -Force
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          if (-not (Test-Path $uninstaller)) { throw "Uninstaller was not found." }
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstaller failed with exit code $($uninstall.ExitCode)." }
+          if (Test-Path $exe) { throw "Uninstaller left the application behind." }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuestionBankBuilder-Windows
+          path: |
+            dist/QuestionBankBuilder-*-Setup.exe
+            dist/QuestionBankBuilder-*-Setup.exe.sha256

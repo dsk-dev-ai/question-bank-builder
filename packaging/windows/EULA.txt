@@ -1,0 +1,19 @@
+Question Bank Builder - End User License Agreement
+
+Copyright (c) 2026 dsk-dev-ai. All rights reserved.
+
+This software is provided for evaluation and personal use. You may install and
+use it on computers that you own or control. You may not redistribute modified
+builds, sell the software, or remove this notice without written permission.
+
+The software is provided "as is", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability,
+fitness for a particular purpose, and non-infringement. In no event shall the
+author be liable for any claim, damages, or other liability arising from the
+use of the software.
+
+All PDFs, extracted text, review decisions, and exports remain on the computer
+where you run the software. The software does not upload your documents.
+
+Third-party components are covered by their own licenses. See the copyright
+and notices included with the application.
