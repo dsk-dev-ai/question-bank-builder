@@ -90,6 +90,11 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "Installer failed with exit code $($setup.ExitCode)." }
           $exe = Join-Path $installDir "QuestionBankBuilder.exe"
           if (-not (Test-Path $exe)) { throw "Installed executable was not found." }
+          $tesseract = Join-Path $installDir "Tesseract-OCR\tesseract.exe"
+          if (-not (Test-Path $tesseract)) { throw "Bundled Tesseract was not installed." }
+          $marData = Join-Path $installDir "Tesseract-OCR\tessdata\mar.traineddata"
+          if (-not (Test-Path $marData)) { throw "Bundled Marathi OCR data was not installed." }
+          & $tesseract --version | Select-Object -First 1
           $app = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 10
           if ($app.HasExited) { throw "Installed app exited during startup (code $($app.ExitCode))." }
