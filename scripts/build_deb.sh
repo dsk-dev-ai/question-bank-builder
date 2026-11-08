@@ -79,7 +79,7 @@ Architecture: $ARCH
 Maintainer: dsk-dev-ai <dsk-dev-ai@users.noreply.github.com>
 Installed-Size: $INSTALLED_SIZE
 Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1, libglib2.0-0, libzstd1, zlib1g, libfreetype6, libfontconfig1, libexpat1, libpng16-16, libx11-6, libx11-xcb1, libxcb1, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render0, libxcb-render-util0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-util1, libxcb-xfixes0, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, libdbus-1-3, libxrender1, libxext6, libxi6, libxtst6, libsm6, libice6
-Recommends: tesseract-ocr, tesseract-ocr-mar
+Recommends: tesseract-ocr, tesseract-ocr-mar, fonts-noto-core
 Suggests: poppler-utils
 Section: education
 Priority: optional
