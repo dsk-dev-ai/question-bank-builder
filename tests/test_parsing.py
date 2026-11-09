@@ -1,3 +1,4 @@
+from qbank.cleaning import clean_page
 from qbank.parsing import parse_block, split_blocks
 
 
@@ -27,6 +28,34 @@ Chosen Option : 2"""
     assert parsed is not None
     assert parsed.question.startswith("एका वस्तूची")
     assert parsed.options == ["50", "100", "150", "200"]
+    assert parsed.answer == "2"
+
+
+def test_parse_ans_style_after_clean_page_keeps_answer():
+    page = """Q.2 एका वस्तूची किंमत 500 रुपये आहे. 20% नफा किती?
+Ans 1. 50
+2. 100
+3. 150
+4. 200
+Chosen Option : 2"""
+    block = split_blocks(clean_page(page))[0]
+    parsed = parse_block(block)
+    assert parsed is not None
+    assert parsed.options == ["50", "100", "150", "200"]
+    assert parsed.answer == "2"
+
+
+def test_parse_explicit_options_with_chosen_option():
+    block = """Q.3 2 + 2 = ?
+Options:
+1. 3
+2. 4
+3. 5
+4. 6
+Chosen Option : 2"""
+    parsed = parse_block(block)
+    assert parsed is not None
+    assert parsed.options == ["3", "4", "5", "6"]
     assert parsed.answer == "2"
 
 

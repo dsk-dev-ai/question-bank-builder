@@ -20,7 +20,6 @@ SKIP_PREFIXES = (
     "Question ID",
     "Option ",
     "Status",
-    "Chosen Option",
     "Exam name",
     "Exam date",
     "Exam period",

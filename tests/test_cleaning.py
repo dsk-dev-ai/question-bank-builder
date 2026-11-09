@@ -19,6 +19,19 @@ def test_clean_page_removes_exam_furniture():
     assert "Q.1 2 + 2 = ?" in cleaned
 
 
+def test_clean_page_preserves_chosen_option_for_parser():
+    page = "\n".join(
+        [
+            "Q.1 2 + 2 = ?",
+            "Ans 1. 3",
+            "2. 4",
+            "Chosen Option : 2",
+        ]
+    )
+    cleaned = clean_page(page)
+    assert "Chosen Option : 2" in cleaned
+
+
 def test_clean_text_keeps_decimals_and_times():
     assert clean_text("12.30") == "12.30"
     assert clean_text("5:30") == "5:30"

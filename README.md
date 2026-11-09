@@ -4,7 +4,7 @@ Offline desktop tool for turning large PDF question banks into clean, topic-wise
 reviewable question data. The download website only distributes installers; PDFs
 never leave the user's computer.
 
-Status: **early alpha**. The extraction engine, CLI, and desktop review flow
+Status: **v1.0.0**. The extraction engine, CLI, and desktop review flow
 work. Linux `.deb` packaging and the Windows Inno Setup installer pipeline are
 in place; code signing is still pending.
 

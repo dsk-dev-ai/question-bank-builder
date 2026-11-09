@@ -11,4 +11,4 @@ it is available.
 Outputs and settings are stored in your user profile. Uninstalling the app does
 not remove your extracted banks or review data.
 
-This is an early alpha build. Keep backups of important PDFs and exports.
+This is version 1.0.0. Keep backups of important PDFs and exports.

@@ -96,7 +96,7 @@ def _parse_explicit_options(lines: list[str], options_idx: int, block: str) -> P
 
     end = len(option_lines)
     for i, text in enumerate(option_lines):
-        if re.match(r"^\s*(?:Answer|Ans|Explanation|Solution)\b", text, re.I):
+        if OPTION_END_RE.match(text):
             end = i
             break
     option_lines = option_lines[:end]
@@ -116,6 +116,8 @@ def _parse_explicit_options(lines: list[str], options_idx: int, block: str) -> P
 
     answer = ""
     match = re.search(r"(?:Answer|Ans)\s*[:\|]?\s*([A-Da-d1-4])", block, re.I)
+    if not match:
+        match = re.search(r"Chosen\s*Option\s*[:\|]?\s*([1-4])", block, re.I)
     if match:
         answer = match.group(1).upper()
     return ParsedQuestion(question=question, options=options[:4], answer=answer)

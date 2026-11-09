@@ -1,3 +1,3 @@
 """Offline question-bank extraction engine."""
 
-__version__ = "0.4.0"
+__version__ = "1.0.0"
