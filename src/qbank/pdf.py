@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import Callable
 
 from .config import OCRConfig
+from .lifecycle import CancellationToken, RunCancelled
 from .models import PageText
 
 logger = logging.getLogger(__name__)
@@ -19,7 +22,92 @@ ProgressCallback = Callable[[int, int, int, str], None]
 
 
 class PDFToolError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, stage: str = "extraction") -> None:
+        super().__init__(message)
+        self.stage = stage
+
+
+def _terminate_process(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        if os.name != "nt":
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        else:
+            process.terminate()
+    except (OSError, ProcessLookupError):
+        try:
+            process.terminate()
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=1.0)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        if os.name != "nt":
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        else:
+            process.kill()
+    except (OSError, ProcessLookupError):
+        try:
+            process.kill()
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_command(
+    command: list[str],
+    *,
+    cancel_token: CancellationToken | None = None,
+) -> subprocess.CompletedProcess[str]:
+    if cancel_token is None:
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=_tool_env(),
+        )
+    cancel_token.raise_if_cancelled()
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=_tool_env(),
+            start_new_session=os.name != "nt",
+            creationflags=creationflags,
+        )
+    except OSError as exc:
+        raise PDFToolError(f"Could not start PDF tool {command[0]}: {exc}") from exc
+    try:
+        while True:
+            cancel_token.raise_if_cancelled()
+            try:
+                stdout, stderr = process.communicate(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                continue
+            return subprocess.CompletedProcess(
+                command,
+                process.returncode,
+                stdout or "",
+                stderr or "",
+            )
+    except BaseException:
+        _terminate_process(process)
+        try:
+            process.communicate(timeout=1.0)
+        except (subprocess.TimeoutExpired, ValueError, OSError):
+            pass
+        raise
 
 
 def _tool_dirs() -> list[Path]:
@@ -190,7 +278,10 @@ def _pdfium_page_count(pdf_path: Path) -> int:
         document.close()
 
 
-def _pdfium_text_pages(pdf_path: Path) -> list[str]:
+def _pdfium_text_pages(
+    pdf_path: Path,
+    cancel_token: CancellationToken | None = None,
+) -> list[str]:
     pdfium = _pdfium_module()
     try:
         document = pdfium.PdfDocument(str(pdf_path))
@@ -199,6 +290,8 @@ def _pdfium_text_pages(pdf_path: Path) -> list[str]:
     pages: list[str] = []
     try:
         for index in range(len(document)):
+            if cancel_token is not None:
+                cancel_token.raise_if_cancelled()
             page = document[index]
             try:
                 text_page = page.get_textpage()
@@ -218,7 +311,10 @@ def _pdfium_render_page_png(
     page_no: int,
     dpi: int,
     tmpdir: Path,
+    cancel_token: CancellationToken | None = None,
 ) -> Path:
+    if cancel_token is not None:
+        cancel_token.raise_if_cancelled()
     pdfium = _pdfium_module()
     output = tmpdir / f"page_{page_no:06d}.png"
     try:
@@ -226,9 +322,13 @@ def _pdfium_render_page_png(
     except Exception as exc:
         raise PDFToolError(f"PDFium could not open {pdf_path}: {exc}") from exc
     try:
+        if cancel_token is not None:
+            cancel_token.raise_if_cancelled()
         page = document[page_no - 1]
         try:
             bitmap = page.render(scale=dpi / 72)
+            if cancel_token is not None:
+                cancel_token.raise_if_cancelled()
             try:
                 try:
                     image = bitmap.to_pil().convert("L")
@@ -249,17 +349,15 @@ def _pdfium_render_page_png(
     return output
 
 
-def page_count(pdf_path: Path) -> int:
+def page_count(
+    pdf_path: Path,
+    *,
+    cancel_token: CancellationToken | None = None,
+) -> int:
     if _text_backend() == "pdfium":
         return _pdfium_page_count(pdf_path)
     info = _require_tool("pdfinfo")
-    result = subprocess.run(
-        [info, str(pdf_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_tool_env(),
-    )
+    result = _run_command([info, str(pdf_path)], cancel_token=cancel_token)
     if result.returncode != 0:
         raise PDFToolError(result.stderr.strip() or f"pdfinfo failed for {pdf_path}")
     for line in result.stdout.splitlines():
@@ -268,16 +366,17 @@ def page_count(pdf_path: Path) -> int:
     raise PDFToolError(f"Could not read page count from {pdf_path}")
 
 
-def extract_text_pages(pdf_path: Path) -> list[str]:
+def extract_text_pages(
+    pdf_path: Path,
+    *,
+    cancel_token: CancellationToken | None = None,
+) -> list[str]:
     if _text_backend() == "pdfium":
-        return _pdfium_text_pages(pdf_path)
+        return _pdfium_text_pages(pdf_path, cancel_token=cancel_token)
     pdftotext = _require_tool("pdftotext")
-    result = subprocess.run(
+    result = _run_command(
         [pdftotext, "-layout", "-enc", "UTF-8", str(pdf_path), "-"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_tool_env(),
+        cancel_token=cancel_token,
     )
     if result.returncode != 0:
         raise PDFToolError(result.stderr.strip() or f"pdftotext failed for {pdf_path}")
@@ -287,12 +386,20 @@ def extract_text_pages(pdf_path: Path) -> list[str]:
     return pages
 
 
-def render_page_png(pdf_path: Path, page_no: int, dpi: int, tmpdir: Path) -> Path:
+def render_page_png(
+    pdf_path: Path,
+    page_no: int,
+    dpi: int,
+    tmpdir: Path,
+    cancel_token: CancellationToken | None = None,
+) -> Path:
     if _render_backend() == "pdfium":
-        return _pdfium_render_page_png(pdf_path, page_no, dpi, tmpdir)
+        return _pdfium_render_page_png(
+            pdf_path, page_no, dpi, tmpdir, cancel_token=cancel_token
+        )
     pdftoppm = _require_tool("pdftoppm")
     stem = tmpdir / f"page_{page_no:06d}"
-    result = subprocess.run(
+    result = _run_command(
         [
             pdftoppm,
             "-f",
@@ -307,10 +414,7 @@ def render_page_png(pdf_path: Path, page_no: int, dpi: int, tmpdir: Path) -> Pat
             str(pdf_path),
             str(stem),
         ],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_tool_env(),
+        cancel_token=cancel_token,
     )
     if result.returncode != 0:
         raise PDFToolError(result.stderr.strip() or f"pdftoppm failed for page {page_no}")
@@ -320,11 +424,21 @@ def render_page_png(pdf_path: Path, page_no: int, dpi: int, tmpdir: Path) -> Pat
     return output
 
 
-def ocr_page(pdf_path: Path, page_no: int, config: OCRConfig, tmpdir: Path) -> str:
+def ocr_page(
+    pdf_path: Path,
+    page_no: int,
+    config: OCRConfig,
+    tmpdir: Path,
+    cancel_token: CancellationToken | None = None,
+) -> str:
+    if cancel_token is not None:
+        cancel_token.raise_if_cancelled()
     tesseract = _require_tool("tesseract")
-    png = render_page_png(pdf_path, page_no, config.dpi, tmpdir)
+    png = render_page_png(
+        pdf_path, page_no, config.dpi, tmpdir, cancel_token=cancel_token
+    )
     try:
-        result = subprocess.run(
+        result = _run_command(
             [
                 tesseract,
                 str(png),
@@ -334,16 +448,39 @@ def ocr_page(pdf_path: Path, page_no: int, config: OCRConfig, tmpdir: Path) -> s
                 "--psm",
                 str(config.psm),
             ],
-            capture_output=True,
-            text=True,
-            check=False,
-            env=_tool_env(),
+            cancel_token=cancel_token,
         )
         if result.returncode != 0:
-            raise PDFToolError(result.stderr.strip() or f"tesseract failed for page {page_no}")
+            raise PDFToolError(
+                result.stderr.strip() or f"tesseract failed for page {page_no}",
+                stage="ocr",
+            )
         return result.stdout
     finally:
         png.unlink(missing_ok=True)
+
+
+def _invoke_ocr_page(
+    pdf_path: Path,
+    page_no: int,
+    config: OCRConfig,
+    tmpdir: Path,
+    cancel_token: CancellationToken,
+) -> str:
+    try:
+        parameters = inspect.signature(ocr_page).parameters.values()
+    except (TypeError, ValueError):
+        parameters = []
+    accepts_token = any(
+        parameter.name == "cancel_token"
+        or parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters
+    )
+    if accepts_token:
+        return ocr_page(
+            pdf_path, page_no, config, tmpdir, cancel_token=cancel_token
+        )
+    return ocr_page(pdf_path, page_no, config, tmpdir)
 
 
 def extract_pages(
@@ -352,14 +489,18 @@ def extract_pages(
     *,
     selected_pages: list[int] | None = None,
     progress: ProgressCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> list[PageText]:
-    raw_pages = extract_text_pages(pdf_path)
+    token = CancellationToken(parent=cancel_token)
+    token.raise_if_cancelled()
+    raw_pages = extract_text_pages(pdf_path, cancel_token=token)
     total_document_pages = len(raw_pages)
     selected = set(selected_pages or range(1, total_document_pages + 1))
 
     pages: dict[int, PageText] = {}
     ocr_targets: list[int] = []
     for index, text in enumerate(raw_pages, start=1):
+        token.raise_if_cancelled()
         if index not in selected:
             continue
         needs_ocr = config.mode == "always" or (
@@ -374,36 +515,74 @@ def extract_pages(
         progress_step = max(1, len(ocr_targets) // 100)
         with tempfile.TemporaryDirectory(prefix="qbank_ocr_") as tmp:
             tmpdir = Path(tmp)
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(ocr_page, pdf_path, page_no, config, tmpdir): page_no
-                    for page_no in ocr_targets
-                }
-                for completed, future in enumerate(as_completed(futures), start=1):
-                    page_no = futures[future]
-                    try:
-                        ocr_text = future.result()
-                    except Exception as exc:
-                        logger.warning("OCR failed for page %s: %s", page_no, exc)
-                        pages[page_no].source = "text-fallback"
-                    else:
+            executor = ThreadPoolExecutor(max_workers=workers)
+            futures: dict[object, int] = {}
+            try:
+                for page_no in ocr_targets:
+                    token.raise_if_cancelled()
+                    futures[
+                        executor.submit(
+                            _invoke_ocr_page,
+                            pdf_path,
+                            page_no,
+                            config,
+                            tmpdir,
+                            token,
+                        )
+                    ] = page_no
+                pending = set(futures)
+                completed_count = 0
+                while pending:
+                    token.raise_if_cancelled()
+                    done, pending = wait(
+                        pending,
+                        timeout=0.05,
+                        return_when=FIRST_COMPLETED,
+                    )
+                    for future in done:
+                        page_no = futures[future]
+                        try:
+                            ocr_text = future.result()
+                        except RunCancelled:
+                            raise
+                        except Exception as exc:
+                            raise PDFToolError(
+                                f"OCR failed for page {page_no}: {exc}",
+                                stage="ocr",
+                            ) from exc
                         current = pages[page_no]
                         if ocr_text.strip() and (
-                            config.mode == "always" or len(ocr_text.strip()) >= len(current.text.strip())
+                            config.mode == "always"
+                            or len(ocr_text.strip()) >= len(current.text.strip())
                         ):
                             current.text = ocr_text
                             current.source = "ocr"
-                    if progress and (
-                        completed == 1
-                        or completed == len(ocr_targets)
-                        or completed % progress_step == 0
-                    ):
-                        progress(completed, len(ocr_targets), page_no, pages[page_no].source)
+                        completed_count += 1
+                        if progress and (
+                            completed_count == 1
+                            or completed_count == len(ocr_targets)
+                            or completed_count % progress_step == 0
+                        ):
+                            progress(
+                                completed_count,
+                                len(ocr_targets),
+                                page_no,
+                                pages[page_no].source,
+                            )
+            except BaseException:
+                token.cancel("PDF processing cancelled.")
+                for future in futures:
+                    future.cancel()
+                raise
+            finally:
+                executor.shutdown(wait=True, cancel_futures=True)
 
     result = [pages[page_no] for page_no in sorted(pages)]
     if progress and result:
         progress_step = max(1, len(result) // 100)
         for index, page in enumerate(result, start=1):
+            token.raise_if_cancelled()
             if index == 1 or index == len(result) or index % progress_step == 0:
                 progress(index, len(result), page.page_no, page.source)
+    token.raise_if_cancelled()
     return result

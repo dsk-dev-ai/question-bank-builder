@@ -86,6 +86,14 @@ def test_question_review_updates_and_exports(tmp_path):
         assert updated["reviewed"] == 1
         assert updated["reviewed_at"]
         assert database.review_counts(run_id) == {"total": 1, "reviewed": 1, "pending": 0}
+        database.finish_run(
+            run_id,
+            total_pages=1,
+            ocr_pages=0,
+            question_count=1,
+            skipped_blocks=0,
+            duplicate_count=0,
+        )
 
         export_all(database, run_id, output, ["वेग"])
 
@@ -144,6 +152,14 @@ def test_reviewed_only_export_and_delete(tmp_path):
             reviewed=True,
         )
         assert len(list(database.iter_questions(run_id, reviewed_only=True))) == 1
+        database.finish_run(
+            run_id,
+            total_pages=1,
+            ocr_pages=0,
+            question_count=2,
+            skipped_blocks=0,
+            duplicate_count=0,
+        )
         export_all(database, run_id, output, ["वेग, वेळ व अंतर"], reviewed_only=True)
 
         second = list(database.iter_questions(run_id))[-1]

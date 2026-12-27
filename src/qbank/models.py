@@ -51,3 +51,4 @@ class PipelineResult:
     topic_counts: dict[str, int]
     db_path: str
     outputs: dict[str, str]
+    status: str = "completed"

@@ -3,9 +3,11 @@ from __future__ import annotations
 import csv
 import html
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
+from .lifecycle import IncompleteRunError
 from .storage import Database
 
 LABELS = {
@@ -189,7 +191,25 @@ def export_all(
     *,
     title: str = "Question Bank",
     reviewed_only: bool = False,
+    allow_incomplete: bool = False,
+    mark_partial: bool = True,
 ) -> dict[str, str]:
+    run = database.get_run(run_id)
+    if run is None:
+        raise ValueError(f"Run {run_id} was not found.")
+    status = str(run.get("status") or "completed")
+    incomplete = status != "completed"
+    if incomplete and not allow_incomplete:
+        detail = []
+        if run.get("error_stage"):
+            detail.append(f"Failed at stage: {run['error_stage']}.")
+        if run.get("error_message"):
+            detail.append(f"Reason: {run['error_message']}")
+        raise IncompleteRunError(
+            run_id,
+            status,
+            " ".join(detail),
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     txt = output_dir / "questions_topicwise.txt"
     jsonl = output_dir / "questions.jsonl"
@@ -212,9 +232,24 @@ def export_all(
         title=title,
         reviewed_only=reviewed_only,
     )
-    return {
+    outputs = {
         "txt": str(txt),
         "jsonl": str(jsonl),
         "csv": str(csv_path),
         "html": str(html_path),
     }
+    if incomplete and mark_partial:
+        warning = output_dir / "EXPORT_WARNING.txt"
+        warning.write_text(
+            "PARTIAL EXPORT - THIS RUN IS NOT COMPLETED\n"
+            f"Run: {run_id}\n"
+            f"Status: {status}\n"
+            f"Started: {run.get('started_at')}\n"
+            f"Finished: {run.get('finished_at')}\n"
+            f"Stage: {run.get('error_stage') or ''}\n"
+            f"Reason: {run.get('error_message') or ''}\n"
+            "These files contain only the partial data available for this run.\n",
+            encoding="utf-8",
+        )
+        outputs["warning"] = str(warning)
+    return outputs

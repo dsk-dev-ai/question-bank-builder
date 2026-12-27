@@ -11,9 +11,10 @@ from . import __version__
 from .classification import discover_profiles, load_profile
 from .config import PipelineConfig
 from .export import export_all
+from .lifecycle import RunCancelled
 from .pdf import missing_tools
-from .pipeline import run_pipeline
-from .storage import Database
+from .pipeline import resume_pipeline, run_pipeline
+from .storage import Database, check_database, restore_database
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,11 +78,36 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Export only questions marked reviewed.",
     )
+    export.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Explicitly export a failed, cancelled, or unfinished run with a warning file.",
+    )
+
+    resume = sub.add_parser("resume", help="Safely resume a failed or cancelled run.")
+    resume.add_argument("--db", type=Path, required=True)
+    resume.add_argument("--run", type=int, help="Run ID (default: latest incomplete run).")
+    resume.add_argument("-o", "--out", type=Path, help="Override output directory.")
+    resume.add_argument("--json", action="store_true")
 
     summary = sub.add_parser("summary", help="Show a run summary.")
     summary.add_argument("--db", type=Path, required=True)
     summary.add_argument("--run", type=int, help="Run ID (default: latest).")
     summary.add_argument("--json", action="store_true")
+
+    backup = sub.add_parser("backup", help="Create and verify a database backup.")
+    backup.add_argument("--db", type=Path, required=True)
+    backup.add_argument("-o", "--out", type=Path, help="Backup file path.")
+    backup.add_argument("--json", action="store_true")
+
+    restore = sub.add_parser("restore", help="Restore a database from a verified backup.")
+    restore.add_argument("backup", type=Path)
+    restore.add_argument("--db", type=Path, required=True, help="Database path to restore into.")
+    restore.add_argument("--json", action="store_true")
+
+    check = sub.add_parser("check", help="Check database integrity and schema version.")
+    check.add_argument("--db", type=Path, required=True)
+    check.add_argument("--json", action="store_true")
 
     gui = sub.add_parser("gui", help="Launch the desktop application.")
     gui.add_argument("pdf", nargs="?", type=Path, help="Optional PDF to pre-select.")
@@ -125,20 +151,11 @@ def _config_from_args(args: argparse.Namespace) -> PipelineConfig:
     return config
 
 
-def command_extract(args: argparse.Namespace) -> int:
-    config = _config_from_args(args)
-    missing = missing_tools(config.ocr.mode)
-    if missing:
-        raise RuntimeError(
-            "Missing required tools: "
-            + ", ".join(missing)
-            + ". Install Poppler and Tesseract (with mar and eng data)."
-        )
-    result = run_pipeline(args.pdf, config, db_path=args.db)
-    if args.json:
-        print(json.dumps(result.__dict__, ensure_ascii=False, indent=2))
-        return 0
-
+def _print_extract_result(result: object, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+        return
+    print(f"Status: {result.status}")
     print(f"Subject: {result.profile}")
     print(f"Pages: {result.total_pages} (OCR pages: {result.ocr_pages})")
     print(f"Questions: {result.question_count} (duplicates skipped: {result.duplicate_count})")
@@ -150,6 +167,37 @@ def command_extract(args: argparse.Namespace) -> int:
     for kind, path in result.outputs.items():
         print(f"  {kind}: {path}")
     print(f"Database: {result.db_path}")
+
+
+def command_extract(args: argparse.Namespace) -> int:
+    config = _config_from_args(args)
+    missing = missing_tools(config.ocr.mode)
+    if missing:
+        raise RuntimeError(
+            "Missing required tools: "
+            + ", ".join(missing)
+            + ". Install Poppler and Tesseract (with mar and eng data)."
+        )
+    result = run_pipeline(args.pdf, config, db_path=args.db)
+    _print_extract_result(result, as_json=args.json)
+    return 0
+
+
+def command_resume(args: argparse.Namespace) -> int:
+    run_id = args.run
+    if run_id is None:
+        with Database(args.db) as database:
+            incomplete = database.list_incomplete_runs()
+        if not incomplete:
+            print("No incomplete run was found in the database.", file=sys.stderr)
+            return 1
+        run_id = int(incomplete[0]["id"])
+    result = resume_pipeline(
+        run_id,
+        db_path=args.db,
+        output_dir=args.out,
+    )
+    _print_extract_result(result, as_json=args.json)
     return 0
 
 
@@ -204,6 +252,7 @@ def command_export(args: argparse.Namespace) -> int:
             topic_order,
             title=args.title,
             reviewed_only=args.reviewed_only,
+            allow_incomplete=bool(args.allow_partial),
         )
         if args.reviewed_only:
             review = database.review_counts(int(run["id"]))
@@ -215,6 +264,8 @@ def command_export(args: argparse.Namespace) -> int:
     print(f"Exported run {run['id']} ({count_label}):")
     for kind, path in outputs.items():
         print(f"  {kind}: {path}")
+    if "warning" in outputs:
+        print("WARNING: partial run export; see EXPORT_WARNING.txt.", file=sys.stderr)
     return 0
 
 
@@ -231,12 +282,64 @@ def command_summary(args: argparse.Namespace) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"Run {run['id']}: {run['source_file']}")
+        print(f"Status: {run.get('status', 'unknown')}")
         print(f"Profile: {run['profile']}")
         print(f"Questions: {run['question_count']}  Pages: {run['total_pages']}  OCR: {run['ocr_pages']}")
         print(f"Started: {run['started_at']}  Finished: {run['finished_at']}")
+        if run.get("error_stage") or run.get("error_message"):
+            print(f"Error stage: {run.get('error_stage') or ''}")
+            print(f"Error: {run.get('error_message') or ''}")
+        if run.get("recovery_reason"):
+            print(f"Recovery: {run.get('recovery_reason')}")
+        if run.get("resume_count"):
+            print(f"Resumes: {run.get('resume_count')}")
         print(f"Reviewed: {review['reviewed']} / {review['total']}  Pending: {review['pending']}")
         for topic, count in topics.items():
             print(f"  {topic}: {count}")
+    return 0
+
+
+def command_backup(args: argparse.Namespace) -> int:
+    db_path = args.db.expanduser()
+    if not db_path.is_file():
+        print(f"Database not found: {db_path}", file=sys.stderr)
+        return 1
+    with Database(db_path) as database:
+        destination = database.backup(args.out)
+    payload = {"database": str(db_path), "backup": str(destination)}
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"Backup created and verified: {destination}")
+    return 0
+
+
+def command_restore(args: argparse.Namespace) -> int:
+    backup = args.backup.expanduser()
+    target = args.db.expanduser()
+    safety = restore_database(backup, target)
+    payload = {
+        "backup": str(backup),
+        "database": str(target),
+        "previous_database": str(safety) if safety is not None else None,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"Restored {target} from {backup}.")
+        if safety is not None:
+            print(f"Previous database preserved at: {safety}")
+    return 0
+
+
+def command_check(args: argparse.Namespace) -> int:
+    info = check_database(args.db)
+    if args.json:
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+    else:
+        print(f"Database: {info['path']}")
+        print(f"Schema version: {info['schema_version']}")
+        print(f"Integrity: {info['integrity']}")
     return 0
 
 
@@ -257,10 +360,21 @@ def main(argv: list[str] | None = None) -> int:
             return command_profiles(args)
         if args.command == "export":
             return command_export(args)
+        if args.command == "resume":
+            return command_resume(args)
         if args.command == "summary":
             return command_summary(args)
+        if args.command == "backup":
+            return command_backup(args)
+        if args.command == "restore":
+            return command_restore(args)
+        if args.command == "check":
+            return command_check(args)
         if args.command == "gui":
             return command_gui(args)
+    except RunCancelled as exc:
+        print(f"Cancelled: {exc}", file=sys.stderr)
+        return 130
     except KeyboardInterrupt:
         print("Cancelled.", file=sys.stderr)
         return 130

@@ -15,8 +15,9 @@ def main(pdf: str | Path | None = None) -> int:
             QDialog,
             QFileDialog,
             QFormLayout,
-            QHeaderView,
             QHBoxLayout,
+            QHeaderView,
+            QInputDialog,
             QLabel,
             QLineEdit,
             QListWidget,
@@ -44,34 +45,73 @@ def main(pdf: str | Path | None = None) -> int:
     from ..classification import discover_profiles, load_profile, user_profile_dir
     from ..config import OCRConfig, PipelineConfig
     from ..export import export_all
+    from ..lifecycle import CancellationToken, IncompleteRunError, RunCancelled
     from ..pdf import missing_tools
-    from ..pipeline import run_pipeline
+    from ..pipeline import resume_pipeline, run_pipeline
     from ..profile_writer import slugify, write_keyword_profile
-    from ..storage import Database
+    from ..storage import Database, restore_database
 
     class PipelineWorker(QThread):
         progress = Signal(str, int, int, str)
         completed = Signal(object)
         failed = Signal(str)
+        cancelled = Signal(object)
 
-        def __init__(self, source: Path, config: PipelineConfig) -> None:
+        def __init__(
+            self,
+            source: Path | None,
+            config: PipelineConfig | None,
+            *,
+            resume_db: Path | None = None,
+            resume_run_id: int | None = None,
+        ) -> None:
             super().__init__()
             self.source = source
             self.config = config
+            self.resume_db = resume_db
+            self.resume_run_id = resume_run_id
+            self.cancel_token = CancellationToken()
+            self.last_run_id: int | None = None
+            self.last_db_path: str | None = None
 
         def run(self) -> None:
+            def progress(stage: str, current: int, total: int, message: str) -> None:
+                self.progress.emit(stage, current, total, message)
+
             try:
-                result = run_pipeline(
-                    self.source,
-                    self.config,
-                    progress=lambda stage, current, total, message: self.progress.emit(
-                        stage, current, total, message
-                    ),
-                )
+                if self.resume_run_id is not None:
+                    if self.resume_db is None:
+                        raise ValueError("A database path is required to resume a run.")
+                    result = resume_pipeline(
+                        self.resume_run_id,
+                        db_path=self.resume_db,
+                        progress=progress,
+                        cancel_token=self.cancel_token,
+                    )
+                else:
+                    if self.source is None or self.config is None:
+                        raise ValueError("A PDF and configuration are required.")
+                    result = run_pipeline(
+                        self.source,
+                        self.config,
+                        progress=progress,
+                        cancel_token=self.cancel_token,
+                    )
+            except RunCancelled as exc:
+                self.last_run_id = getattr(exc, "run_id", None)
+                self.last_db_path = getattr(exc, "db_path", None)
+                self.cancelled.emit(exc)
             except Exception as exc:
+                self.last_run_id = getattr(exc, "run_id", None)
+                self.last_db_path = getattr(exc, "db_path", None)
                 self.failed.emit(str(exc))
             else:
+                self.last_run_id = int(result.run_id)
+                self.last_db_path = str(result.db_path)
                 self.completed.emit(result)
+
+        def cancel(self, reason: str = "Cancelled by user.") -> None:
+            self.cancel_token.cancel(reason)
 
     class ReviewWindow(QDialog):
         def __init__(self, db_path: Path, run_id: int, parent: QWidget | None = None) -> None:
@@ -100,6 +140,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.current_id: int | None = None
             self.loading = False
             self.dirty = False
+            self.last_deleted_id: int | None = None
             self._build()
             self.reviewed_only_check.setChecked(
                 bool(self.settings.value("review/export_reviewed_only", False, type=bool))
@@ -167,6 +208,8 @@ def main(pdf: str | Path | None = None) -> int:
             self.next_button = QPushButton("Next")
             self.mark_button = QPushButton("Mark reviewed")
             self.delete_button = QPushButton("Delete")
+            self.undo_button = QPushButton("Undo delete")
+            self.undo_button.setEnabled(False)
             self.save_button = QPushButton("Save and re-export")
             close_button = QPushButton("Close")
             actions.addWidget(self.previous_button)
@@ -174,6 +217,7 @@ def main(pdf: str | Path | None = None) -> int:
             actions.addStretch(1)
             actions.addWidget(self.mark_button)
             actions.addWidget(self.delete_button)
+            actions.addWidget(self.undo_button)
             actions.addWidget(self.save_button)
             actions.addWidget(close_button)
             editor_layout.addLayout(actions)
@@ -195,6 +239,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.next_button.clicked.connect(lambda: self._select_offset(1))
             self.mark_button.clicked.connect(self.mark_reviewed)
             self.delete_button.clicked.connect(self.delete_current)
+            self.undo_button.clicked.connect(self.undo_delete)
             self.save_button.clicked.connect(self.save_and_export)
             close_button.clicked.connect(self.close)
             self.question_edit.textChanged.connect(self._mark_dirty)
@@ -398,14 +443,35 @@ def main(pdf: str | Path | None = None) -> int:
 
         def export_changes(self) -> bool:
             try:
-                export_all(
-                    self.database,
-                    self.run_id,
-                    self.db_path.parent,
-                    self.topic_order,
-                    title=self.source_stem.replace("_", " "),
-                    reviewed_only=self.reviewed_only_check.isChecked(),
-                )
+                try:
+                    export_all(
+                        self.database,
+                        self.run_id,
+                        self.db_path.parent,
+                        self.topic_order,
+                        title=self.source_stem.replace("_", " "),
+                        reviewed_only=self.reviewed_only_check.isChecked(),
+                    )
+                except IncompleteRunError as exc:
+                    answer = QMessageBox.question(
+                        self,
+                        "Partial run export",
+                        f"{exc}\n\nExport the currently saved partial data anyway?",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.No,
+                    )
+                    if answer != QMessageBox.Yes:
+                        self.status.setText("Partial export cancelled.")
+                        return False
+                    export_all(
+                        self.database,
+                        self.run_id,
+                        self.db_path.parent,
+                        self.topic_order,
+                        title=self.source_stem.replace("_", " "),
+                        reviewed_only=self.reviewed_only_check.isChecked(),
+                        allow_incomplete=True,
+                    )
             except Exception as exc:
                 message = f"Changes were saved, but re-export failed: {exc}"
                 self.status.setText(message)
@@ -426,7 +492,7 @@ def main(pdf: str | Path | None = None) -> int:
             answer = QMessageBox.question(
                 self,
                 "Delete question",
-                f"Delete this question permanently?\n\n{snippet}",
+                f"Move this question to trash? You can undo this action.\n\n{snippet}",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
@@ -434,11 +500,16 @@ def main(pdf: str | Path | None = None) -> int:
                 return
             row = self.question_list.currentRow()
             question_id = self.current_id
-            self.database.delete_question(question_id)
+            if not self.database.delete_question(question_id):
+                self.status.setText("Question was already deleted or no longer exists.")
+                self.reload_items()
+                return
             self.database.refresh_run_counts(self.run_id)
             self.items_by_id.pop(question_id, None)
             self.current_id = None
             self.dirty = False
+            self.last_deleted_id = question_id
+            self.undo_button.setEnabled(True)
             exported = self.export_changes()
             self.reload_items()
             if self.question_list.count():
@@ -446,9 +517,27 @@ def main(pdf: str | Path | None = None) -> int:
                     min(max(row, 0), self.question_list.count() - 1)
                 )
             if exported:
-                self.status.setText("Question deleted and exports updated.")
+                self.status.setText("Question moved to trash and exports updated.")
             else:
-                self.status.setText("Question deleted, but re-export failed.")
+                self.status.setText("Question moved to trash, but re-export failed.")
+
+        def undo_delete(self) -> None:
+            if self.last_deleted_id is None:
+                return
+            question_id = self.last_deleted_id
+            if not self.database.restore_question(question_id):
+                self.status.setText("The deleted question could not be restored.")
+                return
+            self.database.refresh_run_counts(self.run_id)
+            self.last_deleted_id = None
+            self.undo_button.setEnabled(False)
+            self.reload_items()
+            self._select_id(question_id)
+            exported = self.export_changes()
+            if exported:
+                self.status.setText("Question restored and exports updated.")
+            else:
+                self.status.setText("Question restored, but re-export failed.")
 
         def save_and_export(self) -> None:
             self.save_current(show_message=True, reexport=True)
@@ -638,9 +727,22 @@ def main(pdf: str | Path | None = None) -> int:
             self.last_run_id: int | None = None
             self.settings = QSettings("dsk-dev-ai", "QuestionBankBuilder")
             self.recent_pdfs: list[str] = []
+            self.incomplete_runs: list[dict[str, object]] = []
             self.setWindowTitle("Question Bank Builder")
             self.resize(860, 720)
             self.setAcceptDrops(True)
+
+            database_menu = self.menuBar().addMenu("&Database")
+            self.backup_action = database_menu.addAction("&Backup database…")
+            self.backup_action.triggered.connect(self.backup_database)
+            self.restore_action = database_menu.addAction(
+                "&Restore database from backup…"
+            )
+            self.restore_action.triggered.connect(self.restore_database_backup)
+            self.resume_action = database_menu.addAction(
+                "&Resume failed or cancelled run…"
+            )
+            self.resume_action.triggered.connect(self.choose_resume)
 
             central = QWidget()
             layout = QVBoxLayout(central)
@@ -721,6 +823,9 @@ def main(pdf: str | Path | None = None) -> int:
             actions = QHBoxLayout()
             self.start_button = QPushButton("Start extraction")
             self.start_button.clicked.connect(self.start)
+            self.cancel_button = QPushButton("Cancel extraction")
+            self.cancel_button.setEnabled(False)
+            self.cancel_button.clicked.connect(self.cancel_extraction)
             self.review_button = QPushButton("Review questions")
             self.review_button.setEnabled(False)
             self.review_button.clicked.connect(self.open_review)
@@ -728,6 +833,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.open_button.setEnabled(False)
             self.open_button.clicked.connect(self.open_output)
             actions.addWidget(self.start_button)
+            actions.addWidget(self.cancel_button)
             actions.addWidget(self.review_button)
             actions.addWidget(self.open_button)
             actions.addStretch(1)
@@ -750,6 +856,7 @@ def main(pdf: str | Path | None = None) -> int:
             self.restore_settings()
             if initial_pdf:
                 self.set_pdf(Path(initial_pdf))
+            self.scan_incomplete_runs()
 
         def on_profile_changed(self) -> None:
             info = self.profiles.get(self.profile_combo.currentData())
@@ -781,6 +888,81 @@ def main(pdf: str | Path | None = None) -> int:
             name = QFileDialog.getExistingDirectory(self, "Choose output folder")
             if name:
                 self.output_edit.setText(name)
+
+        def backup_database(self, *_: object) -> None:
+            db_path = self.last_db
+            if db_path is None or not db_path.is_file():
+                name, _ = QFileDialog.getOpenFileName(
+                    self,
+                    "Choose database to back up",
+                    self.output_edit.text().strip(),
+                    "SQLite databases (*.sqlite *.db);;All files (*)",
+                )
+                if not name:
+                    return
+                db_path = Path(name)
+            default_backup = db_path.with_name(f"{db_path.stem}.backup.sqlite")
+            name, _ = QFileDialog.getSaveFileName(
+                self,
+                "Save verified database backup",
+                str(default_backup),
+                "SQLite databases (*.sqlite);;All files (*)",
+            )
+            if not name:
+                return
+            try:
+                with Database(db_path) as database:
+                    destination = database.backup(Path(name))
+            except Exception as exc:
+                QMessageBox.critical(self, "Backup failed", str(exc))
+                return
+            message = f"Verified backup created:\n{destination}"
+            self.status.setText(f"Backup created: {destination.name}")
+            QMessageBox.information(self, "Backup complete", message)
+
+        def restore_database_backup(self, *_: object) -> None:
+            backup_name, _ = QFileDialog.getOpenFileName(
+                self,
+                "Choose database backup",
+                self.output_edit.text().strip(),
+                "SQLite databases (*.sqlite *.db *.bak);;All files (*)",
+            )
+            if not backup_name:
+                return
+            output = Path(self.output_edit.text().strip() or Path.cwd() / "output")
+            default_target = self.last_db or output / "project.sqlite"
+            target_name, _ = QFileDialog.getSaveFileName(
+                self,
+                "Choose database to restore into",
+                str(default_target),
+                "SQLite databases (*.sqlite *.db);;All files (*)",
+            )
+            if not target_name:
+                return
+            target = Path(target_name)
+            try:
+                safety = restore_database(Path(backup_name), target)
+            except Exception as exc:
+                QMessageBox.critical(self, "Restore failed", str(exc))
+                return
+            self.last_db = target
+            self.last_run_id = None
+            try:
+                with Database(target) as database:
+                    latest = database.latest_run()
+            except Exception as exc:
+                self.review_button.setEnabled(False)
+                self.status.setText("Database restored, but could not be reopened.")
+                QMessageBox.critical(self, "Reopen failed", str(exc))
+                return
+            if latest is not None:
+                self.last_run_id = int(latest["id"])
+            self.review_button.setEnabled(self.last_run_id is not None)
+            self.status.setText(f"Restored database: {target.name}")
+            message = f"Restored database:\n{target}"
+            if safety is not None:
+                message += f"\n\nPrevious database preserved at:\n{safety}"
+            QMessageBox.information(self, "Restore complete", message)
 
         def start(self) -> None:
             if self.worker and self.worker.isRunning():
@@ -827,20 +1009,33 @@ def main(pdf: str | Path | None = None) -> int:
             self.progress.setValue(0)
             self.status.setText("Starting…")
             self.start_button.setEnabled(False)
+            self.cancel_button.setEnabled(True)
             self.review_button.setEnabled(False)
             self.open_button.setEnabled(False)
             self.worker = PipelineWorker(source, config)
-            self.worker.progress.connect(self.on_progress)
-            self.worker.completed.connect(self.on_completed)
-            self.worker.failed.connect(self.on_failed)
-            self.worker.finished.connect(self.on_worker_finished)
+            self._connect_worker(self.worker)
             self.worker.start()
+
+        def _connect_worker(self, worker: PipelineWorker) -> None:
+            worker.progress.connect(self.on_progress)
+            worker.completed.connect(self.on_completed)
+            worker.failed.connect(self.on_failed)
+            worker.cancelled.connect(self.on_cancelled)
+            worker.finished.connect(self.on_worker_finished)
 
         def on_worker_finished(self) -> None:
             worker = self.worker
             self.worker = None
+            self.cancel_button.setEnabled(False)
             if worker is not None:
                 worker.deleteLater()
+
+        def cancel_extraction(self) -> None:
+            if self.worker is not None and self.worker.isRunning():
+                self.cancel_button.setEnabled(False)
+                self.status.setText("Cancelling…")
+                self.log.appendPlainText("Cancellation requested.")
+                self.worker.cancel()
 
         def on_progress(self, stage: str, current: int, total: int, message: str) -> None:
             percent = int(current * 100 / total) if total else 0
@@ -852,6 +1047,7 @@ def main(pdf: str | Path | None = None) -> int:
 
         def on_completed(self, result: object) -> None:
             self.start_button.setEnabled(True)
+            self.cancel_button.setEnabled(False)
             self.progress.setValue(100)
             self.status.setText(f"Finished: {result.question_count} questions.")
             self.last_output = Path(result.outputs["txt"]).parent
@@ -874,6 +1070,15 @@ def main(pdf: str | Path | None = None) -> int:
 
         def on_failed(self, message: str) -> None:
             self.start_button.setEnabled(True)
+            self.cancel_button.setEnabled(False)
+            worker = self.worker
+            run_id = getattr(worker, "last_run_id", None)
+            db_path = getattr(worker, "last_db_path", None)
+            if run_id is not None and db_path:
+                candidate = Path(db_path)
+                if candidate.is_file():
+                    self.last_db = candidate
+                    self.last_run_id = int(run_id)
             self.review_button.setEnabled(
                 self.last_db is not None and self.last_run_id is not None
             )
@@ -881,6 +1086,135 @@ def main(pdf: str | Path | None = None) -> int:
             self.status.setText("Failed.")
             self.log.appendPlainText(f"Error: {message}")
             QMessageBox.critical(self, "Extraction failed", message)
+
+        def on_cancelled(self, exc: object) -> None:
+            self.start_button.setEnabled(True)
+            self.cancel_button.setEnabled(False)
+            run_id = getattr(exc, "run_id", None)
+            db_path = getattr(exc, "db_path", None)
+            if run_id is not None and db_path:
+                candidate = Path(db_path)
+                if candidate.is_file():
+                    self.last_db = candidate
+                    self.last_run_id = int(run_id)
+                    self.review_button.setEnabled(True)
+            self.status.setText("Cancelled.")
+            message = str(exc) or "Run cancelled."
+            self.log.appendPlainText(f"Cancelled: {message}")
+
+        def start_resume(self, db_path: Path, run_id: int) -> bool:
+            if self.worker is not None and self.worker.isRunning():
+                return False
+            database_path = Path(db_path).expanduser()
+            if not database_path.is_file():
+                QMessageBox.warning(
+                    self, "Database required", "Choose an existing project database."
+                )
+                return False
+            self.log.clear()
+            self.progress.setValue(0)
+            self.status.setText(f"Resuming run {run_id}…")
+            self.start_button.setEnabled(False)
+            self.cancel_button.setEnabled(True)
+            self.review_button.setEnabled(False)
+            self.open_button.setEnabled(False)
+            self.worker = PipelineWorker(
+                None,
+                None,
+                resume_db=database_path,
+                resume_run_id=run_id,
+            )
+            self._connect_worker(self.worker)
+            self.worker.start()
+            return True
+
+        def choose_resume(self) -> None:
+            default_db = self.last_db
+            if default_db is None:
+                candidate = Path(
+                    self.output_edit.text().strip() or Path.cwd() / "output"
+                ) / "project.sqlite"
+                if candidate.is_file():
+                    default_db = candidate
+            db_path = default_db
+            if db_path is None or not db_path.is_file():
+                name, _ = QFileDialog.getOpenFileName(
+                    self,
+                    "Choose project database",
+                    self.output_edit.text().strip(),
+                    "SQLite databases (*.sqlite *.db);;All files (*)",
+                )
+                if not name:
+                    return
+                db_path = Path(name)
+            try:
+                with Database(db_path) as database:
+                    runs = [
+                        run
+                        for run in database.list_incomplete_runs()
+                        if run.get("status") in {"failed", "cancelled"}
+                    ]
+            except Exception as exc:
+                QMessageBox.critical(self, "Could not inspect database", str(exc))
+                return
+            if not runs:
+                QMessageBox.information(
+                    self,
+                    "No incomplete runs",
+                    "No failed or cancelled runs were found in this database.",
+                )
+                return
+            labels = [
+                f"Run {run['id']} — {run['status']} — {run['source_file']}"
+                for run in runs
+            ]
+            choice, accepted = QInputDialog.getItem(
+                self,
+                "Resume run",
+                "Select an incomplete run:",
+                labels,
+                0,
+                False,
+            )
+            if not accepted or not choice:
+                return
+            index = labels.index(choice)
+            run_id = int(runs[index]["id"])
+            self.last_db = db_path
+            self.start_resume(db_path, run_id)
+
+        def scan_incomplete_runs(self, db_path: Path | None = None) -> list[dict[str, object]]:
+            candidate = db_path or self.last_db
+            if candidate is None:
+                path = Path(self.output_edit.text().strip() or Path.cwd() / "output")
+                maybe = path / "project.sqlite"
+                if maybe.is_file():
+                    candidate = maybe
+            if candidate is None or not Path(candidate).is_file():
+                self.incomplete_runs = []
+                return []
+            try:
+                with Database(candidate) as database:
+                    recovered = list(database.recovered_runs)
+                    incomplete = database.list_incomplete_runs()
+            except Exception as exc:
+                self.log.appendPlainText(f"Could not inspect recoverable runs: {exc}")
+                self.incomplete_runs = []
+                return []
+            self.incomplete_runs = incomplete
+            if recovered:
+                run_ids = ", ".join(str(run["id"]) for run in recovered)
+                self.status.setText(
+                    f"Recovered unfinished run(s): {run_ids}. Open Database to resume."
+                )
+                self.log.appendPlainText(
+                    f"Unfinished run(s) recovered after an interrupted process: {run_ids}"
+                )
+                for run in recovered:
+                    self.log.appendPlainText(
+                        f"Run {run['id']}: {run.get('recovery_reason') or ''}"
+                    )
+            return incomplete
 
         def reload_profiles(self, select_name: str | None = None) -> None:
             current = select_name or self.profile_combo.currentData()
@@ -912,6 +1246,9 @@ def main(pdf: str | Path | None = None) -> int:
 
             pdf_path = str(self.settings.value("last/pdf", "") or "")
             output = str(self.settings.value("last/output", "") or "")
+            last_db = str(self.settings.value("last/db", "") or "")
+            if last_db and Path(last_db).is_file():
+                self.last_db = Path(last_db)
             if pdf_path and Path(pdf_path).exists():
                 self.pdf_edit.setText(pdf_path)
             if output:
@@ -966,6 +1303,10 @@ def main(pdf: str | Path | None = None) -> int:
                 ]
             self.settings.setValue("last/topics", topics)
             self.settings.setValue("recent/pdf", self.recent_pdfs[:10])
+            if self.last_db is not None:
+                self.settings.setValue("last/db", str(self.last_db))
+            else:
+                self.settings.remove("last/db")
             self.settings.sync()
 
         def remember_pdf(self, path: Path) -> None:
@@ -1009,13 +1350,26 @@ def main(pdf: str | Path | None = None) -> int:
 
         def closeEvent(self, event: object) -> None:
             if self.worker and self.worker.isRunning():
-                QMessageBox.warning(
+                answer = QMessageBox.question(
                     self,
                     "Extraction running",
-                    "Wait for the current extraction to finish before closing.",
+                    "Cancel the current extraction and close?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
                 )
-                event.ignore()
-                return
+                if answer != QMessageBox.Yes:
+                    event.ignore()
+                    return
+                self.status.setText("Cancelling before close…")
+                self.worker.cancel("Cancelled while closing the application.")
+                if not self.worker.wait(5000):
+                    QMessageBox.warning(
+                        self,
+                        "Still stopping",
+                        "The extraction is still stopping. Try closing again shortly.",
+                    )
+                    event.ignore()
+                    return
             self.save_settings()
             event.accept()
 

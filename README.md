@@ -96,8 +96,23 @@ qbank export --db output/project.sqlite -o output/export
 # Export only questions marked reviewed in the desktop review screen
 qbank export --db output/project.sqlite -o output/export --reviewed-only
 
-# Show the latest run
+# Show the latest run, including status and any failure details
 qbank summary --db output/project.sqlite
+
+# Safely resume the latest failed or cancelled run
+qbank resume --db output/project.sqlite
+
+# Explicitly export an incomplete run with an EXPORT_WARNING.txt file
+qbank export --db output/project.sqlite --run 3 -o output/partial --allow-partial
+
+# Check database integrity and schema version
+qbank check --db output/project.sqlite
+
+# Create a verified backup (default: alongside the database)
+qbank backup --db output/project.sqlite -o output/project.backup.sqlite
+
+# Restore from a verified backup; the previous database is preserved
+qbank restore output/project.backup.sqlite --db output/project.sqlite
 ```
 
 Outputs:
@@ -168,12 +183,50 @@ After extraction, open **Review questions** to:
 - Mark questions reviewed, delete bad extractions, and track review progress.
 - Export only reviewed questions when you are ready to publish.
 - Re-export TXT, JSONL, CSV, and HTML immediately after saving.
+- Back up or restore a database from the **Database** menu.
+- Cancel a running extraction, or resume a failed/cancelled run from the
+  **Database** menu after an error, cancellation, or interrupted process.
 
 Review status is stored in `project.sqlite` and included in JSONL/CSV exports.
+Deleting a question moves it to trash so it can be restored with **Undo delete**;
+review state and timestamps are preserved.
 
 The app restores the last PDF, output folder, subject, topics, OCR mode, page
 range, window size, and recent PDFs on the next launch. Use the **Recent…**
 button next to the PDF field to reopen a previous file.
+
+## Database safety
+
+- The SQLite schema has an explicit version and transactional migrations.
+- Before migrating an existing database, the app creates and verifies a
+  pre-migration backup (`<name>.pre-migration-...sqlite`) beside it.
+- Foreign-key enforcement is enabled on every connection. Connections wait up
+  to 5 seconds for a competing writer, then report a clear busy/locked error.
+- Local edits are stored in the database immediately. Deleted questions are
+  soft-deleted and can be restored; they are excluded from counts and exports.
+- Online backups use SQLite's backup API, include committed WAL contents, and
+  are integrity-checked before the backup file is finalized.
+- Restore verifies the backup before changing the target, preserves the
+  previous database as `<name>.pre-restore-...sqlite`, and moves aside any
+  `-wal`, `-shm`, or journal files. Close all app windows using the target
+  database before restoring.
+
+## Run safety and recovery
+
+- Each extraction run records `running`, `completed`, `failed`, or `cancelled`
+  status, the source PDF hash/size, the effective processing configuration,
+  and per-page checkpoints.
+- Cancelling stops active extraction/OCR work, removes OCR temporary images,
+  and records the run as `cancelled`.
+- A run left `running` by an interrupted process is recovered on the next
+  database open and shown as interrupted; committed pages are preserved.
+- Resume accepts failed/cancelled runs only after checking the PDF hash/size,
+  configuration, page count, and saved checkpoints. Existing pages are skipped
+  so resuming cannot duplicate them. Changed input is rejected without
+  modifying the failed run.
+- Exports of incomplete runs are blocked unless explicitly allowed with
+  `--allow-partial` (CLI) or the desktop confirmation; such exports include
+  `EXPORT_WARNING.txt`.
 
 ## Tests
 
